@@ -1,6 +1,6 @@
 [package]
 name = "thermosim"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Cross-platform thermal printer simulator (ESC/POS, Epson ePOS-Print, StarPRNT / Star Graphic / Star Line, Star WebPRNT) with an embedded live Web UI"
 license = "MIT"
