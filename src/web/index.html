@@ -1,0 +1,919 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ThermoSim — Thermal Printer Simulator</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --canvas: #0e0f11;
+    --surface: #141619;
+    --well: #1a1d21;
+    --selected: #26292e;
+    --line: rgba(255,255,255,.085);
+    --edge: rgba(255,255,255,.15);
+    --ink: #edeef0;
+    --secondary: #c3c6cb;
+    --muted: #999fa8;
+    --track: #41454c;
+    --ready: #61c69a;
+    --warning: #e3b160;
+    --fault: #ed827b;
+    --shadow: 0 10px 24px #0004, 0 2px 6px #0003;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  [data-theme="light"] {
+    color-scheme: light;
+    --canvas: #f4f3ef;
+    --surface: #faf9f6;
+    --well: #f0efeb;
+    --selected: #e6e5e0;
+    --line: rgba(0,0,0,.09);
+    --edge: rgba(0,0,0,.16);
+    --ink: #222321;
+    --secondary: #494a47;
+    --muted: #686966;
+    --track: #b7b9b6;
+    --ready: #177553;
+    --warning: #94600b;
+    --fault: #b03830;
+    --shadow: 0 8px 20px #39311e12, 0 1px 5px #39311e18;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    background: var(--canvas); color: var(--ink); margin: 0;
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  button, input, a { font: inherit; color: inherit; }
+  button, a {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    background: transparent; padding: 0; border: 0; cursor: pointer; text-decoration: none;
+    color: var(--secondary); font-weight: 500; font-size: 12px;
+    touch-action: manipulation;
+  }
+  input { margin: 0; min-width: 0; }
+  button:disabled { opacity: .48; cursor: default; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+  .icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor;
+    stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+  .row { display: flex; align-items: center; gap: 7px; }
+  .push { margin-left: auto; }
+  code, time, output, pre, table, .mono { font-family: var(--mono); font-weight: 400; }
+  .fault { color: var(--fault); }
+  #app {
+    height: 100vh; height: 100dvh;
+    display: grid; grid-template-rows: auto minmax(0,1fr) auto;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background: var(--surface);
+  }
+  header {
+    height: 48px; border-bottom: 1px solid var(--line); padding: 0 12px 0 18px;
+    color: var(--muted); font-size: 12px;
+  }
+  header.row { gap: 16px; }
+  .brand { color: var(--ink); font-size: 16px; font-weight: 650; letter-spacing: -.55px; }
+  .brand svg { width: 23px; height: 24px; }
+  #health { border-left: 1px solid var(--edge); padding-left: 16px; color: var(--secondary); }
+  #health::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--status, var(--track)); }
+  #stream .icon { width: 18px; height: 18px; }
+  #count { font-size: 11px; }
+  #theme-toggle, #drawer-toggle, #clear-header { height: 34px; min-width: 34px; border-radius: 5px; }
+  #theme-toggle .icon, #clear-header .icon { width: 17px; height: 17px; }
+  #clear-header:enabled:hover { color: var(--fault); }
+  [data-theme="dark"] .moon, [data-theme="light"] .sun, nav, #drawer-toggle, #scrim { display: none; }
+  .workspace { display: grid; grid-template-columns: 280px minmax(0,1fr) 272px; position: relative; }
+  #app > *, .workspace > * { min-width: 0; min-height: 0; }
+  #jobs, #receipt { display: flex; flex-direction: column; }
+  #jobs { border-right: 1px solid var(--line); }
+  .search { margin: 14px 14px 2px; gap: 12px; }
+  .search label {
+    flex: 1; min-width: 0; padding: 0 9px; color: var(--muted);
+    border: 1px solid var(--line); background: var(--canvas); border-radius: 6px;
+  }
+  .search label:focus-within { border-color: var(--muted); }
+  #search { flex: 1; height: 30px; background: transparent; border: none; color: var(--ink); outline: none; padding: 0; font-size: 12px; }
+  #search::placeholder { color: var(--muted); }
+  #clear { height: 32px; }
+  #filters {
+    display: flex; justify-content: space-between; padding: 0 14px; gap: 8px;
+    overflow-x: auto; border-bottom: 1px solid var(--line); flex: none;
+  }
+  #filters button {
+    flex: none; height: 39px; color: var(--muted); font-size: 11.5px;
+    border-bottom: 2px solid transparent; padding: 2px 2px 0;
+  }
+  #filters [aria-pressed=true] { border-color: currentColor; color: var(--ink); }
+  #job-list, #controls, #stage { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  #job-list { flex: 1; }
+  .job {
+    display: block; text-align: left; width: 100%; padding: 12px 16px;
+    border-bottom: 1px solid var(--line); position: relative;
+  }
+  .job[aria-current=true] { background: var(--selected); }
+  .job[aria-current=true]::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--ink); }
+  .job .row, .details, .empty-list { color: var(--muted); font-size: 11px; }
+  .protocol { color: var(--secondary); font-weight: 550; }
+  .summary { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink); margin: 5px 0; font-size: 13px; }
+  .empty-list { padding: 26px 8px; text-align: center; font-size: 12px; }
+  #receipt { container-type: size; }
+  .toolbar { min-height: 52px; padding: 10px 14px; border-bottom: 1px solid var(--line); flex: none; gap: 8px; }
+  #actions { min-height: 31px; gap: 8px; }
+  #actions.is-hidden, #zoom.is-hidden, #png.is-hidden { visibility: hidden; pointer-events: none; }
+  .pager { gap: 2px; }
+  .pager button { min-width: 26px; padding: 0 6px; }
+  #pager-pos { padding: 0 5px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .segment { display: flex; padding: 2px; background: var(--canvas); border-radius: 6px; border: 1px solid var(--line); align-items: center; }
+  .segment button { flex: 1 0 auto; padding: 0 9px; min-height: 25px; border-radius: 4px; color: var(--muted); white-space: nowrap; }
+  .segment [aria-pressed=true] { color: var(--ink); background: var(--selected); }
+  [data-theme=light] .segment [aria-pressed=true] { background: #fff; outline: 1px solid var(--line); }
+  .downloads { gap: 0; }
+  .downloads a, #copy-hex { padding: 0 7px; height: 30px; border-radius: 4px; }
+  #stage {
+    flex: 1; background: var(--canvas); display: flex; flex-direction: column;
+    padding: 24px clamp(16px, 5cqw, 40px) 36px;
+  }
+  #stage > * { flex: none; }
+  .message { text-align: center; margin: auto; max-width: 100%; overflow-wrap: anywhere; color: var(--muted); }
+  .message h1 { margin: 14px 0 6px; font-size: 18px; letter-spacing: -.5px; color: var(--ink); font-weight: 600; }
+  .message p { margin: 0 auto 18px; line-height: 1.6; }
+  .message code { font-size: 12px; }
+  .message > .icon { width: 36px; height: 36px; stroke-width: 1.2; }
+  #sample { background: var(--ink); color: var(--canvas); font-weight: 600; border-radius: 6px; padding: 0 14px; min-height: 34px; }
+  .details { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px 12px;
+    overflow-wrap: anywhere; margin-bottom: 20px; position: sticky; left: 0; }
+  .paper {
+    background: white; margin: 3px auto 8px; box-shadow: var(--shadow);
+    position: relative; box-sizing: content-box; padding: 6px 12px;
+    /* Fit ordinary jobs vertically while keeping long rolls legible and scrollable. */
+    width: min(var(--width), max(360px, (100cqh - 180px) * var(--ratio)));
+    max-width: calc(100% - 24px);
+  }
+  .paper::before, .paper::after {
+    content: ""; position: absolute; left: 0; width: 100%; height: 3px; top: -3px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='3'%3E%3Cpath fill='white' d='M0 3L3 0L6 3Z'/%3E%3C/svg%3E") repeat-x;
+  }
+  .paper::after { top: 100%; transform: rotate(180deg); }
+  .paper img { display: block; width: 100%; height: auto; }
+  .paper.expanded { width: var(--width); max-width: none; image-rendering: pixelated; }
+  .paper.double { width: calc(2 * var(--width)); }
+  table { width: 100%; min-width: 490px; border-collapse: collapse; text-align: left; font-size: 12px; }
+  th, td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+  th { position: sticky; top: -24px; background: var(--well); color: var(--secondary); font-weight: 500; }
+  td:first-child { white-space: nowrap; width: 9ch; color: var(--muted); }
+  td:nth-child(2) { width: 30%; font-weight: 600; }
+  td:last-child { color: var(--secondary); }
+  .hex-bar { position: sticky; left: 0; justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 8px; color: var(--muted); font-size: 12px; }
+  #copy-hex { flex: none; }
+  pre { font-size: 12px; line-height: 1.75; width: max-content; }
+  #controls { border-left: 1px solid var(--line); background: var(--surface); }
+  section { padding: 16px 18px; }
+  section + section { border-top: 1px solid var(--line); }
+  h2 { margin: 0 0 10px; font-size: 11px; letter-spacing: .085em; text-transform: uppercase; font-weight: 650; color: var(--muted); }
+  .toggle { min-height: 44px; cursor: pointer; justify-content: space-between; gap: 12px; padding: 4px 0; }
+  .toggle > span { flex: 1; min-width: 0; line-height: 1.35; }
+  .toggle code { display: block; font-size: 10.5px; color: var(--muted); margin-top: 1px; }
+  .toggle input {
+    -webkit-appearance: none; appearance: none; position: relative; flex: none;
+    width: 38px; height: 22px; border-radius: 999px; background: var(--track);
+    border: 0; padding: 0; cursor: pointer; transition: background .15s ease;
+  }
+  .toggle input::after {
+    content: ""; position: absolute; top: 3px; left: 3px;
+    width: 16px; height: 16px; border-radius: 50%; background: #fff;
+    box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .15s ease;
+  }
+  .toggle input:checked { background: var(--fault); }
+  .toggle input:checked::after { transform: translateX(16px); }
+  #online:checked { background: var(--ready); }
+  #paper_near_end:checked { background: var(--warning); }
+  .latency { display: block; margin-top: 10px; }
+  output { color: var(--secondary); font-size: 12px; }
+  #latency { width: 100%; display: block; height: 26px; cursor: pointer; appearance: none; background: transparent; }
+  #latency::-webkit-slider-runnable-track { height: 3px; background: var(--track); border-radius: 2px; }
+  #latency::-moz-range-track { height: 3px; background: var(--track); border-radius: 2px; }
+  #latency::-webkit-slider-thumb { appearance: none; background: var(--ink); width: 13px; height: 13px; border-radius: 50%; margin-top: -5px; }
+  #latency::-moz-range-thumb { background: var(--ink); width: 13px; height: 13px; border: none; border-radius: 50%; }
+  .width { margin-top: 6px; }
+  .tests { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--edge); border-radius: 6px; overflow: hidden; }
+  .tests button { height: 33px; }
+  .tests button:nth-child(odd) { border-right: 1px solid var(--line); }
+  .tests button:nth-child(n+3) { border-top: 1px solid var(--line); }
+  #endpoints button { width: 100%; text-align: left; justify-content: space-between; padding: 8px 0; }
+  #endpoints button + button { border-top: 1px solid var(--line); }
+  #endpoints code { display: block; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+  #endpoints .icon { color: var(--muted); }
+  #toast {
+    position: fixed; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 4;
+    left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--canvas);
+    max-width: 90%; width: max-content; padding: 8px 14px; border-radius: 6px; pointer-events: none;
+  }
+  #toast:empty { display: none; }
+  @media (hover: hover) {
+    button:enabled:hover, #filters button:hover, a:hover { color: var(--ink); }
+    .job:hover, .tests button:hover, #theme-toggle:hover, #drawer-toggle:hover, #clear-header:enabled:hover,
+    .downloads a:hover, #copy-hex:hover, #endpoints button:hover { background: var(--well); }
+    #sample:hover { opacity: .88; }
+  }
+  @container (max-width: 680px) {
+    .toolbar { flex-wrap: wrap; padding: 8px 10px; gap: 6px; }
+    #tabs { flex: 1 0 100%; }
+    #actions { width: 100%; margin-left: 0; justify-content: space-between; gap: 6px; }
+    .downloads { margin-left: auto; }
+  }
+  @container (max-width: 450px) {
+    #tabs .icon { display: block; }
+    #zoom button { padding-inline: 6px; }
+    .downloads a { padding-inline: 6px; }
+    #stage { padding: 16px 15px 28px; }
+    .details { margin-bottom: 14px; gap: 4px 8px; }
+    th { top: -16px; }
+  }
+  @media (min-width: 769px) and (max-width: 1024px) {
+    .workspace { grid-template-columns: 270px minmax(0,1fr); }
+    #drawer-toggle { display: inline-flex; padding: 0 10px; height: 42px; }
+    #controls { display: none; position: absolute; inset: 0 0 0 auto; width: 324px; z-index: 2; }
+    .drawer-open #controls, .drawer-open #scrim { display: block; }
+    #scrim { position: absolute; inset: 0; background: #0005; z-index: 1; }
+    .drawer-open #drawer-toggle { background: var(--selected); color: var(--ink); }
+  }
+  @media (max-width: 1024px) {
+    .toggle, .tests button, #latency, .segment button, .downloads a, #copy-hex, #sample, #theme-toggle, #clear-header { min-height: 42px; }
+    #theme-toggle, #clear-header { min-width: 42px; }
+    #actions { min-height: 48px; }
+    .toggle { min-height: 50px; }
+    .toggle input { width: 44px; height: 26px; }
+    .toggle input::after { width: 20px; height: 20px; }
+    .toggle input:checked::after { transform: translateX(18px); }
+    #search { font-size: 16px; height: 40px; }
+    #filters button, #clear { min-height: 44px; }
+    #endpoints button { padding: 12px 0; }
+    #endpoints code, .toggle code { font-size: 12px; }
+  }
+  @media (max-width: 768px) {
+    header.row { padding: 0 6px 0 14px; gap: 10px; }
+    #health { padding-left: 10px; }
+    #count, #stream:not([data-live=true]) span { display: none; }
+    .workspace { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0,1fr); }
+    #app:not([data-pane=jobs]) #jobs, #app:not([data-pane=receipt]) #receipt,
+    #app:not([data-pane=controls]) #controls { display: none; }
+    #jobs, #controls { border: 0; }
+    #filters button, .job, .segment button, .tests button, .downloads a, #sample, #clear, #endpoints button { font-size: 13px; }
+    #filters button { min-width: 42px; }
+    .job .row { font-size: 12px; }
+    .summary, #controls { font-size: 14px; }
+    .toolbar { flex-wrap: wrap; gap: 6px; padding: 6px 10px; }
+    #tabs { flex: 1 0 100%; }
+    #tabs .icon { display: block; }
+    #actions { width: 100%; margin-left: 0; min-height: 46px; gap: 6px; }
+    .downloads { margin-left: auto; }
+    .segment button, .downloads a, #copy-hex { min-height: 40px; }
+    #zoom button { min-width: 34px; padding-inline: 7px; }
+    .pager button { min-width: 34px; padding-inline: 6px; }
+    #pager-pos { padding: 0 3px; font-size: 11px; }
+    .downloads a { padding-inline: 7px; }
+    .downloads .icon { display: none; }
+    nav { display: flex; border-top: 1px solid var(--line); }
+    nav button { flex: 1; flex-direction: column; height: 58px; gap: 3px; font-size: 11px; color: var(--muted); }
+    nav .icon { width: 19px; height: 19px; }
+    nav [aria-pressed=true] { color: var(--ink); font-weight: 650; }
+    nav .row { position: relative; }
+    #badge { position: absolute; left: 100%; margin-left: 3px; font-size: 10px; background: var(--selected); padding: 1px 4px; border-radius: 5px; }
+    #toast { bottom: calc(66px + env(safe-area-inset-bottom)); }
+  }
+  @media (max-width: 410px) {
+    #stream[data-live=true] span { font-size: 0; }
+    #stream[data-live=true] span::after { content: "Live"; font-size: 12px; }
+    header.row { gap: 8px; }
+  }
+  @media (max-width: 365px) {
+    #stream[data-live=true] span { display: none; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="printer" viewBox="0 0 24 24"><path d="M6 8V3h12v5M6 18H3V8h18v10h-3M6 14h12v7H6zM6 11h1"/></symbol>
+    <symbol id="cash" viewBox="0 0 24 24"><path d="M2 10l4-6h12l4 6v10H2zM2 10h20M9 14h6"/></symbol>
+    <symbol id="signal" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+    <symbol id="alert" viewBox="0 0 24 24"><path d="M12 3 2 21h20L12 3Zm0 6v5m0 3v.2"/></symbol>
+    <symbol id="slip" viewBox="0 0 24 24"><path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 8h6m-6 4h4"/></symbol>
+    <symbol id="commands" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/></symbol>
+    <symbol id="hex" viewBox="0 0 24 24"><path d="M4 8h17M3 16h17M10 3 7 21M17 3l-3 18"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
+    <symbol id="settings" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
+    <symbol id="list" viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M20.5 15A9 9 0 0 1 9 3.5 9 9 0 1 0 20.5 15Z"/></symbol>
+    <symbol id="prev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+    <symbol id="next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 11v5m4-5v5"/></symbol>
+  </defs>
+</svg>
+<div id="app" data-pane="receipt">
+  <header class="row">
+    <div class="brand row">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M4 2h16v5H4zM1 9h22v9h-3v-4H4v4H1zM6 16h12v7l-3-1.8-3 1.8-3-1.8L6 23z"/>
+        <path d="M16 11h4" stroke="var(--surface)" stroke-width="1.5"/>
+      </svg>
+      ThermoSim
+    </div>
+    <div class="row" id="health" role="status">Connecting</div>
+    <div class="row push" id="stream" role="status">
+      <svg class="icon" aria-hidden="true"><use href="#signal"/></svg><span>Connecting</span>
+    </div>
+    <span id="count" class="mono">0 jobs</span>
+    <button id="clear-header" title="Clear print queue" aria-label="Clear print queue" disabled>
+      <svg class="icon" aria-hidden="true"><use href="#trash"/></svg>
+    </button>
+    <button id="drawer-toggle" aria-expanded="false" aria-controls="controls">
+      <svg class="icon" aria-hidden="true"><use href="#settings"/></svg>Controls
+    </button>
+    <button id="theme-toggle" title="Toggle light and dark mode" aria-label="Toggle light and dark mode">
+      <svg class="icon sun" aria-hidden="true"><use href="#sun"/></svg>
+      <svg class="icon moon" aria-hidden="true"><use href="#moon"/></svg>
+    </button>
+  </header>
+
+  <div class="workspace">
+    <aside id="jobs" aria-label="Print jobs">
+      <div class="row search">
+        <label class="row">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <input type="search" id="search" placeholder="Search jobs" aria-label="Search jobs">
+        </label>
+        <button id="clear" title="Clear all jobs" disabled>Clear</button>
+      </div>
+      <div id="filters" role="group" aria-label="Protocol">
+        <button data-filter="all" aria-pressed="true">All</button>
+        <button data-filter="esc_pos_tcp">ESC/POS</button>
+        <button data-filter="epson_epos">ePOS</button>
+        <button data-filter="star">Star</button>
+        <button data-filter="cash_drawer">Drawer</button>
+      </div>
+      <div id="job-list"></div>
+    </aside>
+
+    <main id="receipt">
+      <div class="row toolbar">
+        <div class="segment" id="tabs" role="group" aria-label="Inspection mode">
+          <button data-tab="preview" title="Preview (1)"><svg class="icon" aria-hidden="true"><use href="#slip"/></svg>Preview</button>
+          <button data-tab="commands" title="Commands (2)"><svg class="icon" aria-hidden="true"><use href="#commands"/></svg>Commands</button>
+          <button data-tab="hex" title="Hex (3)"><svg class="icon" aria-hidden="true"><use href="#hex"/></svg>Hex</button>
+        </div>
+        <div class="row push is-hidden" id="actions">
+          <div class="segment pager" id="pager" role="group" aria-label="Navigate receipts">
+            <button id="prev-job" title="Newer receipt (k / ↑)" aria-label="Previous receipt" disabled><svg class="icon" aria-hidden="true"><use href="#prev"/></svg></button>
+            <span id="pager-pos" class="mono">0/0</span>
+            <button id="next-job" title="Older receipt (j / ↓)" aria-label="Next receipt" disabled><svg class="icon" aria-hidden="true"><use href="#next"/></svg></button>
+          </div>
+          <div class="segment" id="zoom" role="group" aria-label="Receipt zoom">
+            <button data-zoom="fit">Fit</button>
+            <button data-zoom="1">1×</button>
+            <button data-zoom="2">2×</button>
+          </div>
+          <div class="row downloads">
+            <a id="png" title="Download receipt image"><svg class="icon" aria-hidden="true"><use href="#download"/></svg>PNG</a>
+            <a id="raw" title="Download raw bytes"><svg class="icon" aria-hidden="true"><use href="#download"/></svg>.bin</a>
+          </div>
+        </div>
+      </div>
+      <div id="stage" tabindex="0" aria-label="Job inspector"></div>
+    </main>
+
+    <div id="scrim"></div>
+    <aside id="controls" aria-label="Controls">
+      <section>
+        <h2 class="row"><svg class="icon" aria-hidden="true"><use href="#settings"/></svg>Printer state</h2>
+        <label class="row toggle">
+          <span>Online<code>Off → EPTR_OFFLINE</code></span>
+          <input type="checkbox" role="switch" id="online">
+        </label>
+        <label class="row toggle">
+          <span>Cover open<code>EPTR_COVER_OPEN · Star 0x28</code></span>
+          <input type="checkbox" role="switch" id="cover_open">
+        </label>
+        <label class="row toggle">
+          <span>Paper empty<code>EPTR_REC_EMPTY · Star 0x08</code></span>
+          <input type="checkbox" role="switch" id="paper_empty">
+        </label>
+        <label class="row toggle">
+          <span>Paper near end<code>ESC/POS 0x03 · Star 0x04</code></span>
+          <input type="checkbox" role="switch" id="paper_near_end">
+        </label>
+        <label class="latency">
+          <span class="row">Latency<output class="push" id="delay" for="latency">0 ms</output></span>
+          <input type="range" min="0" max="5000" step="50" value="0" id="latency">
+        </label>
+        <div class="row width">
+          Paper width
+          <div class="push segment" id="width" role="group" aria-label="Paper width">
+            <button data-width="576" title="576 dots, 48 characters per line">80 mm</button>
+            <button data-width="384" title="384 dots, 32 characters per line">58 mm</button>
+          </div>
+        </div>
+      </section>
+      <section>
+        <h2 class="row"><svg class="icon" aria-hidden="true"><use href="#printer"/></svg>Quick test</h2>
+        <div class="tests">
+          <button data-test="escpos">ESC/POS</button>
+          <button data-test="epos">ePOS</button>
+          <button data-test="star_graphic">Star Graphic</button>
+          <button data-test="star_line">Star Line</button>
+          <button data-test="star_webprnt">WebPRNT</button>
+          <button data-test="drawer"><svg class="icon" aria-hidden="true"><use href="#cash"/></svg>Drawer</button>
+        </div>
+      </section>
+      <section>
+        <h2 class="row"><svg class="icon" aria-hidden="true"><use href="#signal"/></svg>Endpoints</h2>
+        <div id="endpoints"></div>
+      </section>
+    </aside>
+  </div>
+
+  <nav aria-label="Workspace">
+    <button data-pane="jobs"><span class="row"><svg class="icon" aria-hidden="true"><use href="#list"/></svg><span id="badge" class="mono">0</span></span>Jobs</button>
+    <button data-pane="receipt"><svg class="icon" aria-hidden="true"><use href="#slip"/></svg>Receipt</button>
+    <button data-pane="controls"><svg class="icon" aria-hidden="true"><use href="#settings"/></svg>Controls</button>
+  </nav>
+</div>
+<div role="status" id="toast"></div>
+
+<template id="empty">
+  <div class="message">
+    <svg viewBox="0 0 112 90" width="112" height="90" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true">
+      <path d="M6 39h100M6 67h100M31 4v82M81 4v82" stroke="var(--track)" stroke-dasharray="2 4"/>
+      <path d="M17 40 26 24h60l9 16v25a3 3 0 0 1-3 3H20a3 3 0 0 1-3-3Z" fill="var(--well)"/>
+      <rect x="17" y="39" width="78" height="29" rx="3" fill="var(--surface)"/>
+      <path d="M27 33h58M27 54h58" stroke-width="2"/>
+      <path d="M31 33V10l5 3 5-3 5 3 5-3 5 3 5-3 5 3 5-3 5 3 5-3v23ZM31 54h50v26l-5-3-5 3-5-3-5 3-5-3-5 3-5-3-5 3-5-3-5 3Z" fill="var(--selected)"/>
+      <path d="M38 61h26m5 0h5m-36 5h14m-14 5h20m11 0h5M78 46h8" stroke="var(--secondary)" stroke-width="1.5"/>
+    </svg>
+    <h1>Waiting for a print job</h1>
+    <p>Send a job from your POS or print a sample<br>to inspect the receipt and wire data.</p>
+    <button id="sample"><svg class="icon" aria-hidden="true"><use href="#printer"/></svg>Print sample receipt</button>
+  </div>
+</template>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const all = selector => document.querySelectorAll(selector);
+  const icon = name => `<svg class="icon" aria-hidden="true"><use href="#${name}"/></svg>`;
+  const phone = matchMedia('(max-width: 768px)');
+  const tablet = matchMedia('(min-width: 769px) and (max-width: 1024px)');
+  let jobs = [];
+  let selectedId = null;
+  let detail = null;
+  let activeTab = 'preview';
+  let activeFilter = 'all';
+  let zoomMode = 'fit';
+  let searchQuery = '';
+
+  function mark(group, value) {
+    all(`button[data-${group}]`).forEach(button => {
+      button.setAttribute('aria-pressed', button.dataset[group] === String(value));
+    });
+  }
+
+  function showPane(pane) {
+    $('app').dataset.pane = pane;
+    mark('pane', pane);
+  }
+
+  function setDrawer(open) {
+    $('app').classList.toggle('drawer-open', open);
+    $('drawer-toggle').setAttribute('aria-expanded', open);
+    $('jobs').inert = $('receipt').inert = open;
+    if (open) $('online').focus();
+    else if (tablet.matches) $('drawer-toggle').focus();
+  }
+  $('drawer-toggle').onclick = () => setDrawer(!$('app').classList.contains('drawer-open'));
+  $('scrim').onclick = () => setDrawer(false);
+  tablet.onchange = () => setDrawer(false);
+  all('nav button').forEach(button => button.onclick = () => showPane(button.dataset.pane));
+  showPane('receipt');
+
+  const root = document.documentElement;
+  try { root.dataset.theme = localStorage.getItem('thermosim-theme') || 'dark'; } catch {}
+  $('theme-toggle').onclick = () => {
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem('thermosim-theme', root.dataset.theme); } catch {}
+  };
+
+  let toastTimer;
+  function notify(message) {
+    clearTimeout(toastTimer);
+    $('toast').textContent = message;
+    toastTimer = setTimeout(() => $('toast').textContent = '', 2400);
+  }
+
+  async function request(url, method = 'GET', body) {
+    const response = await fetch(url, {
+      method,
+      headers: body && { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (response.status === 204) return;
+    const data = await response.json();
+    if (!response.ok || data.ok === false) throw new Error(data.error || response.statusText);
+    return data;
+  }
+
+  // On plain HTTP LAN addresses Clipboard API access may be missing or denied.
+  async function copyText(value, button) {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      const field = document.createElement('textarea');
+      field.value = value;
+      field.readOnly = true;
+      field.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px';
+      document.body.append(field);
+      try {
+        field.select();
+        field.setSelectionRange(0, value.length);
+        if (!document.execCommand('copy')) throw new Error();
+      } catch {
+        window.prompt('Copy this text manually', value);
+        return;
+      } finally {
+        field.remove();
+        button.focus({ preventScroll: true });
+      }
+    }
+    const glyph = button.querySelector('use');
+    glyph.setAttribute('href', '#check');
+    setTimeout(() => glyph.setAttribute('href', '#copy'), 1600);
+    notify('Copied to clipboard');
+  }
+
+  function fmtTime(iso) {
+    try { return new Date(iso).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }); }
+    catch { return iso; }
+  }
+
+  function fmtBytes(n) {
+    if (n < 1024) return n + ' B';
+    return (n / 1024).toFixed(1) + ' KB';
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function formatHexDump(hexStr) {
+    const bytes = [];
+    for (let i = 0; i + 1 < hexStr.length; i += 2) {
+      bytes.push(parseInt(hexStr.slice(i, i + 2), 16));
+    }
+    const lines = [];
+    for (let off = 0; off < bytes.length; off += 16) {
+      const slice = bytes.slice(off, off + 16);
+      const addr = off.toString(16).padStart(8, '0');
+      const hexPart = slice.map(b => b.toString(16).padStart(2, '0')).join(' ').padEnd(47, ' ');
+      const ascPart = slice.map(b => (b >= 32 && b <= 126) ? String.fromCharCode(b) : '.').join('');
+      lines.push(`${addr}  ${hexPart}  |${ascPart}|`);
+    }
+    return lines.join('\n') || '(empty payload)';
+  }
+
+  function filteredJobs() {
+    return jobs.filter(j => {
+      if (activeFilter !== 'all') {
+        if (activeFilter === 'star') {
+          if (!j.protocol.startsWith('star_')) return false;
+        } else if (j.protocol !== activeFilter) {
+          return false;
+        }
+      }
+      if (searchQuery) {
+        const hay = `${j.id} ${j.protocol_label} ${j.summary} ${j.transport} ${j.fault || ''}`.toLowerCase();
+        if (!hay.includes(searchQuery)) return false;
+      }
+      return true;
+    });
+  }
+
+  function jobTitle(job) {
+    if (job.kind !== 'receipt' || job.fault) return job.summary;
+    const parts = ['Receipt'];
+    if (job.cut_count) parts.push(job.cut_count + (job.cut_count === 1 ? ' cut' : ' cuts'));
+    if (job.drawer_kicks) parts.push('Drawer');
+    return parts.join(' · ');
+  }
+
+  function updatePager() {
+    const visible = filteredJobs();
+    const index = visible.findIndex(j => j.id === selectedId);
+    const has = visible.length > 0 && index >= 0;
+    $('pager-pos').textContent = has ? `${index + 1}/${visible.length}` : `0/${visible.length}`;
+    $('prev-job').disabled = !has || index <= 0;
+    $('next-job').disabled = !has || index >= visible.length - 1;
+  }
+
+  function stepJob(delta) {
+    const visible = filteredJobs();
+    if (!visible.length) return;
+    const index = visible.findIndex(j => j.id === selectedId);
+    const target = visible[index < 0 ? 0 : index + delta];
+    if (!target) return;
+    selectJob(target.id);
+    const row = document.querySelector('.job[aria-current=true]');
+    if (row) row.scrollIntoView({ block: 'nearest' });
+  }
+
+  function renderJobs() {
+    const visible = filteredJobs();
+    $('count').textContent = `${jobs.length} job${jobs.length === 1 ? '' : 's'}`;
+    $('badge').textContent = jobs.length;
+    $('clear').disabled = !jobs.length;
+    $('clear-header').disabled = !jobs.length;
+    $('job-list').innerHTML = visible.map(j => `
+      <button class="job" data-id="${j.id}" aria-current="${j.id === selectedId}">
+        <span class="row">
+          <code>#${j.id}</code>
+          <span class="protocol">${escapeHtml(j.protocol_label)}</span>
+          ${j.fault ? '<span class="fault">Fault</span>' : ''}
+          <time class="push">${fmtTime(j.timestamp)}</time>
+        </span>
+        <span class="summary" title="${escapeHtml(j.summary)}">${escapeHtml(jobTitle(j))}</span>
+        <span class="row mono">
+          ${j.has_image ? j.width + '×' + j.height + ' px ·' : ''}
+          ${fmtBytes(j.bytes_len)} · ${j.command_count} cmds
+        </span>
+      </button>`).join('') || `<div class="empty-list">${jobs.length ? 'No matching jobs' : 'No jobs yet'}</div>`;
+    updatePager();
+  }
+
+  async function selectJob(id) {
+    selectedId = id;
+    all('.job').forEach(row => row.setAttribute('aria-current', Number(row.dataset.id) === id));
+    updatePager();
+    if (id === null) {
+      detail = null;
+      return renderStage();
+    }
+    try {
+      const job = await request('/api/jobs/' + id);
+      if (id !== selectedId) return;
+      detail = job;
+      renderStage();
+    } catch {
+      if (id === selectedId) {
+        detail = null;
+        $('stage').textContent = 'Could not load this job. Select another job or retry.';
+      }
+    }
+  }
+
+  $('job-list').onclick = event => {
+    const row = event.target.closest('.job');
+    if (!row) return;
+    if (phone.matches) showPane('receipt');
+    selectJob(Number(row.dataset.id));
+  };
+
+  function updateZoom() {
+    mark('zoom', zoomMode);
+    const paper = document.querySelector('.paper');
+    if (!paper) return;
+    paper.classList.toggle('expanded', zoomMode !== 'fit');
+    paper.classList.toggle('double', zoomMode === '2');
+    $('stage').scrollLeft = ($('stage').scrollWidth - $('stage').clientWidth) / 2;
+  }
+
+  function showPreview(j) {
+    if (!j.has_image) {
+      $('stage').innerHTML = `
+        <div class="message">
+          ${icon(j.fault ? 'alert' : j.kind === 'cash_drawer' ? 'cash' : 'signal')}
+          <h1>${escapeHtml(j.summary)}</h1>
+          <p><code>#${j.id} · ${escapeHtml(j.transport)} · ${fmtBytes(j.bytes_len)}</code></p>
+          ${j.fault ? `<code class="fault">${escapeHtml(j.fault)}</code>` : ''}
+        </div>`;
+      return;
+    }
+    $('stage').innerHTML = `
+      <div class="details">
+        <code>#${j.id}</code>
+        <span class="protocol">${escapeHtml(j.protocol_label)}</span>
+        <span>${escapeHtml(j.transport)}</span>
+        <code>${j.width}×${j.height} dots</code>
+        <code>${fmtBytes(j.bytes_len)}</code>
+        ${j.fault ? `<code class="fault">${escapeHtml(j.fault)}</code>` : ''}
+      </div>
+      <div class="paper" style="--width:${j.width}px; --ratio:${j.width / j.height}">
+        <img src="${$('png').href}" width="${j.width}" height="${j.height}" alt="Rendered receipt #${j.id}">
+      </div>`;
+    updateZoom();
+  }
+
+  function renderStage() {
+    const stage = $('stage');
+    stage.scrollTop = stage.scrollLeft = 0;
+    mark('tab', activeTab);
+    $('actions').classList.toggle('is-hidden', !detail);
+    updatePager();
+    if (!detail) {
+      stage.replaceChildren($('empty').content.cloneNode(true));
+      $('sample').onclick = () => triggerTest('escpos');
+      return;
+    }
+    const j = detail;
+    $('png').classList.toggle('is-hidden', !j.has_image);
+    $('zoom').classList.toggle('is-hidden', !j.has_image || activeTab !== 'preview');
+    $('png').href = `/api/jobs/${j.id}/image.png`;
+    $('png').download = `thermosim-job-${j.id}.png`;
+    $('raw').href = `/api/jobs/${j.id}/raw`;
+    $('raw').download = `thermosim-job-${j.id}.bin`;
+
+    if (activeTab === 'preview') {
+      showPreview(j);
+    } else if (activeTab === 'commands') {
+      const rows = j.commands.map(c => `
+        <tr>
+          <td>0x${c.offset.toString(16).padStart(4, '0')}</td>
+          <td>${escapeHtml(c.code)}</td>
+          <td>${escapeHtml(c.description)}</td>
+        </tr>`).join('');
+      stage.innerHTML = `
+        <table>
+          <thead><tr><th>Offset</th><th>Command</th><th>Description</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="3">No commands decoded.</td></tr>'}</tbody>
+        </table>`;
+    } else {
+      const truncated = j.raw_hex.length < j.bytes_len * 2;
+      stage.innerHTML = `
+        <div class="row hex-bar">
+          <code>${truncated ? 'First 64 KiB of ' : ''}${fmtBytes(j.bytes_len)}</code>
+          <button id="copy-hex">${icon('copy')}${truncated ? 'Copy preview' : 'Copy hex'}</button>
+        </div>
+        <pre></pre>`;
+      stage.querySelector('pre').textContent = formatHexDump(j.raw_hex);
+      $('copy-hex').onclick = event => copyText(j.raw_hex, event.currentTarget);
+    }
+  }
+
+  $('prev-job').onclick = () => stepJob(-1);
+  $('next-job').onclick = () => stepJob(1);
+  all('[data-tab]').forEach(button => button.onclick = () => {
+    activeTab = button.dataset.tab;
+    renderStage();
+  });
+  all('[data-zoom]').forEach(button => button.onclick = () => {
+    zoomMode = button.dataset.zoom;
+    updateZoom();
+  });
+  all('[data-filter]').forEach(button => button.onclick = () => {
+    activeFilter = button.dataset.filter;
+    mark('filter', activeFilter);
+    renderJobs();
+  });
+  $('search').oninput = event => {
+    searchQuery = event.target.value.trim().toLowerCase();
+    renderJobs();
+  };
+  document.addEventListener('keydown', event => {
+    if ($('app').classList.contains('drawer-open')) {
+      if (event.key === 'Escape') setDrawer(false);
+      return;
+    }
+    if (phone.matches || event.ctrlKey || event.metaKey || event.altKey || event.target.matches?.('input, textarea, select')) return;
+    if (['1', '2', '3'].includes(event.key)) {
+      all('[data-tab]')[Number(event.key) - 1].click();
+      return;
+    }
+    const step = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const visible = filteredJobs();
+    const index = visible.findIndex(job => job.id === selectedId);
+    const next = visible[index < 0 ? 0 : index + step];
+    if (!next) return;
+    selectJob(next.id);
+    const row = document.querySelector('.job[aria-current=true]');
+    if (event.target.matches?.('.job')) row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'nearest' });
+  });
+
+  function applyState(state) {
+    all('.toggle input').forEach(input => input.checked = state[input.id]);
+    $('latency').value = state.latency_ms;
+    $('delay').value = state.latency_ms + ' ms';
+    mark('width', state.paper_width);
+    const [status, color] =
+      !state.online ? ['Offline', 'fault'] :
+      state.cover_open ? ['Cover open', 'fault'] :
+      state.paper_empty ? ['Paper empty', 'fault'] :
+      state.paper_near_end ? ['Paper near end', 'warning'] :
+      ['Ready', 'ready'];
+    $('health').textContent = status;
+    $('health').style.setProperty('--status', `var(--${color})`);
+  }
+
+  async function patchState(patch) {
+    try {
+      applyState(await request('/api/state', 'PUT', patch));
+    } catch {
+      notify('Could not update printer state');
+      request('/api/state').then(applyState).catch(() => notify('Printer unavailable'));
+    }
+  }
+  all('.toggle input').forEach(input => input.onchange = () => patchState({ [input.id]: input.checked }));
+  $('latency').oninput = event => $('delay').value = event.target.value + ' ms';
+  $('latency').onchange = event => patchState({ latency_ms: Number(event.target.value) });
+  all('[data-width]').forEach(button => button.onclick = () => patchState({ paper_width: Number(button.dataset.width) }));
+
+  async function triggerTest(kind) {
+    try {
+      const result = await request('/api/test-print', 'POST', { kind });
+      const reply = result.detail.split(' -> ').pop();
+      notify(phone.matches ? reply.replace(/ to TCP [^ ]+/, '') : result.detail);
+    } catch (error) {
+      notify('Test failed: ' + error.message);
+    }
+  }
+  all('[data-test]').forEach(button => button.onclick = () => triggerTest(button.dataset.test));
+
+  function renderEndpoints(info) {
+    const host = location.hostname;
+    const http = `http://${host}:${info.http_port}`;
+    const items = [
+      ['ESC/POS + Star TCP', `${host}:${info.tcp_port}`],
+      ...(info.star_port ? [['StarPRNT TCP', `${host}:${info.star_port}`]] : []),
+      ['Epson ePOS-Print', http + '/cgi-bin/epos/service.cgi'],
+      ['Star WebPRNT', http + '/StarWebPRNT/SendMessage'],
+      ['Printer state API', http + '/api/state'],
+    ];
+    $('endpoints').replaceChildren(...items.map(([label, value]) => {
+      const button = document.createElement('button');
+      button.title = 'Copy ' + label;
+      button.innerHTML = `<span>${label}<code>${escapeHtml(value)}</code></span>${icon('copy')}`;
+      button.onclick = () => copyText(value, button);
+      return button;
+    }));
+  }
+
+  // Read the server's bounded history after changes, including missed events on reconnect.
+  let listVersion = 0;
+  async function refreshJobs() {
+    const version = ++listVersion;
+    try {
+      const list = await request('/api/jobs');
+      if (version !== listVersion) return;
+      const newest = list[0]?.id ?? null;
+      const follow = newest !== jobs[0]?.id || !list.some(job => job.id === selectedId);
+      jobs = list;
+      renderJobs();
+      if (follow) selectJob(newest);
+    } catch {
+      notify('Could not load print jobs');
+    }
+  }
+  async function clearQueue() {
+    try {
+      await request('/api/jobs', 'DELETE');
+      refreshJobs();
+      notify('Queue cleared');
+    } catch {
+      notify('Could not clear queue');
+    }
+  }
+  $('clear').onclick = clearQueue;
+  $('clear-header').onclick = clearQueue;
+
+  function showStream(live) {
+    const label = live ? 'Live SSE' : 'Reconnecting';
+    $('stream').dataset.live = live;
+    $('stream').title = label;
+    $('stream').setAttribute('aria-label', label);
+    $('stream').querySelector('span').textContent = label;
+  }
+
+  mark('filter', activeFilter);
+  renderStage();
+  request('/api/state').then(applyState).catch(() => notify('Could not load printer state'));
+  request('/api/info').then(renderEndpoints).catch(() => notify('Could not load endpoints'));
+  refreshJobs();
+  const events = new EventSource('/api/events');
+  events.onopen = () => {
+    showStream(true);
+    refreshJobs();
+  };
+  events.onerror = () => showStream(false);
+  events.onmessage = event => {
+    const message = JSON.parse(event.data);
+    if (message.type === 'state_changed') applyState(message.state);
+    if (message.type === 'job_added' || message.type === 'jobs_cleared') refreshJobs();
+  };
+})();
+</script>
+</body>
+</html>

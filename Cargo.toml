@@ -1,0 +1,35 @@
+[package]
+name = "thermosim"
+version = "0.1.0"
+edition = "2021"
+description = "Cross-platform thermal printer simulator (ESC/POS, Epson ePOS-Print, StarPRNT / Star Graphic / Star Line, Star WebPRNT) with an embedded live Web UI"
+license = "MIT"
+repository = "https://github.com/UnipageEU/thermosim"
+readme = "README.md"
+keywords = ["thermal-printer", "escpos", "epos", "starprnt", "pos"]
+categories = ["command-line-utilities", "development-tools::testing", "emulators"]
+
+[dependencies]
+axum = { version = "0.8", features = ["tokio", "http1", "json", "query"] }
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
+hex = "0.4"
+open = "5"
+png = "0.17"
+qrcode = { version = "0.14", default-features = false }
+quick-xml = "0.37"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+
+[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
