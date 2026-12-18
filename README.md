@@ -4,6 +4,8 @@ A single-binary, zero-dependency thermal printer simulator with an embedded live
 
 Test POS printing without physical hardware. ThermoSim speaks wire-level **ESC/POS TCP**, **Epson ePOS-Print HTTP/XML**, **StarPRNT / Star Graphic / Star Line TCP**, and **Star WebPRNT**, renders receipts to monochrome thermal PNGs using a built-in bitmap font, and streams jobs live to a desktop & mobile Web UI.
 
+![ThermoSim Web UI](docs/screenshot.png)
+
 ## Protocols
 
 | Protocol | Transport | Default Endpoint | Highlights |
@@ -56,6 +58,10 @@ Drive ThermoSim from Playwright, Cypress, or CI suites:
 # Inject a cover-open fault (ePOS -> EPTR_COVER_OPEN, Star ASB -> 0x28, ESC/POS DLE EOT 2 -> bit 2)
 curl -s -X PUT http://127.0.0.1:8008/api/state -H 'Content-Type: application/json' -d '{"cover_open":true}'
 ```
+
+## About Unipage
+
+Built and open-sourced by [Unipage](https://unipage.be) — powering ordering, POS, and kitchen workflows for hospitality businesses. Explore our developer platform and integrations at [developer.unipage.be](https://developer.unipage.be).
 
 ## License
 
