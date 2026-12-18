@@ -80,9 +80,21 @@
   #health::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--status, var(--track)); }
   #stream .icon { width: 18px; height: 18px; }
   #count { font-size: 11px; }
-  #theme-toggle, #drawer-toggle, #clear-header { height: 34px; min-width: 34px; border-radius: 5px; }
-  #theme-toggle .icon, #clear-header .icon { width: 17px; height: 17px; }
+  #theme-toggle, #drawer-toggle, #clear-header, #sound-toggle { height: 34px; min-width: 34px; border-radius: 5px; }
+  #theme-toggle .icon, #clear-header .icon, #sound-toggle .icon { width: 17px; height: 17px; }
+  #sound-toggle[aria-pressed=false] { color: var(--muted); opacity: .65; }
+  #sound-toggle[aria-pressed=true] .vol-off, #sound-toggle[aria-pressed=false] .vol-on { display: none; }
   #clear-header:enabled:hover { color: var(--fault); }
+  .drawer-pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 1px 6px; border-radius: 4px; font: 550 11px/1.4 var(--mono);
+    color: var(--warning); border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+    background: color-mix(in srgb, var(--warning) 10%, transparent);
+  }
+  .drawer-pill .icon { width: 12px; height: 12px; }
+  tr.cmd-drawer td { background: color-mix(in srgb, var(--warning) 8%, transparent); }
+  tr.cmd-drawer td:nth-child(2) { color: var(--warning); }
+  tr.cmd-drawer .icon { width: 13px; height: 13px; vertical-align: -2px; margin-right: 5px; color: var(--warning); }
   [data-theme="dark"] .moon, [data-theme="light"] .sun, nav, #drawer-toggle, #scrim { display: none; }
   .workspace { display: grid; grid-template-columns: 280px minmax(0,1fr) 272px; position: relative; }
   #app > *, .workspace > * { min-width: 0; min-height: 0; }
@@ -241,7 +253,7 @@
   #toast:empty { display: none; }
   @media (hover: hover) {
     button:enabled:hover, #filters button:hover, a:hover { color: var(--ink); }
-    .job:hover, .tests button:hover, #theme-toggle:hover, #drawer-toggle:hover, #clear-header:enabled:hover,
+    .job:hover, .tests button:hover, #theme-toggle:hover, #drawer-toggle:hover, #clear-header:enabled:hover, #sound-toggle:hover,
     .downloads a:hover, #copy-hex:hover, #endpoints button:hover { background: var(--well); }
     #sample:hover { opacity: .88; }
   }
@@ -268,8 +280,8 @@
     .drawer-open #drawer-toggle { background: var(--selected); color: var(--ink); }
   }
   @media (max-width: 1024px) {
-    .toggle, .tests button, #latency, .segment button, .downloads a, #copy-hex, #sample, #theme-toggle, #clear-header { min-height: 42px; }
-    #theme-toggle, #clear-header { min-width: 42px; }
+    .toggle, .tests button, #latency, .segment button, .downloads a, #copy-hex, #sample, #theme-toggle, #clear-header, #sound-toggle { min-height: 42px; }
+    #theme-toggle, #clear-header, #sound-toggle { min-width: 42px; }
     #actions { min-height: 48px; }
     .toggle { min-height: 50px; }
     .toggle input { width: 44px; height: 26px; }
@@ -341,6 +353,8 @@
     <symbol id="prev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
     <symbol id="next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
     <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 11v5m4-5v5"/></symbol>
+    <symbol id="vol-on" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4V5Zm4.5 3.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+    <symbol id="vol-off" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4V5Zm11 4-6 6m0-6 6 6"/></symbol>
   </defs>
 </svg>
 <div id="app" data-pane="receipt">
@@ -357,6 +371,10 @@
       <svg class="icon" aria-hidden="true"><use href="#signal"/></svg><span>Connecting</span>
     </div>
     <span id="count" class="mono">0 jobs</span>
+    <button id="sound-toggle" aria-pressed="true" title="Cash drawer sound (on)" aria-label="Toggle cash drawer sound">
+      <svg class="icon vol-on" aria-hidden="true"><use href="#vol-on"/></svg>
+      <svg class="icon vol-off" aria-hidden="true"><use href="#vol-off"/></svg>
+    </button>
     <button id="clear-header" title="Clear print queue" aria-label="Clear print queue" disabled>
       <svg class="icon" aria-hidden="true"><use href="#trash"/></svg>
     </button>
@@ -541,6 +559,68 @@
     try { localStorage.setItem('thermosim-theme', root.dataset.theme); } catch {}
   };
 
+  // Synthesized cash-drawer chime ("clack-ding!") via Web Audio API — zero audio assets.
+  let soundEnabled = true;
+  try { soundEnabled = localStorage.getItem('thermosim-sound') !== '0'; } catch {}
+  let audioCtx = null;
+  function ensureAudio() {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    return audioCtx;
+  }
+  ['pointerdown', 'keydown'].forEach(ev => window.addEventListener(ev, () => {
+    if (soundEnabled && audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  }, { passive: true }));
+
+  function playDrawerChime() {
+    if (!soundEnabled) return;
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      // 1. Short mechanical solenoid latch thump
+      const thump = ctx.createOscillator();
+      const thumpGain = ctx.createGain();
+      thump.type = 'triangle';
+      thump.frequency.setValueAtTime(150, now);
+      thump.frequency.exponentialRampToValueAtTime(55, now + 0.035);
+      thumpGain.gain.setValueAtTime(0.18, now);
+      thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+      thump.connect(thumpGain).connect(ctx.destination);
+      thump.start(now);
+      thump.stop(now + 0.045);
+
+      // 2. Crisp register bell harmonic pair (C7 + G7 shimmer)
+      [[2093, 0.14, 0.42], [3136, 0.07, 0.32], [4186, 0.035, 0.22]].forEach(([freq, peak, dur]) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + 0.035);
+        gain.gain.setValueAtTime(0.0001, now + 0.035);
+        gain.gain.linearRampToValueAtTime(peak, now + 0.042);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.035 + dur);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(now + 0.035);
+        osc.stop(now + 0.045 + dur);
+      });
+    } catch {}
+  }
+
+  function syncSoundButton() {
+    $('sound-toggle').setAttribute('aria-pressed', String(soundEnabled));
+    $('sound-toggle').title = soundEnabled ? 'Cash drawer sound (on)' : 'Cash drawer sound (muted)';
+  }
+  syncSoundButton();
+  $('sound-toggle').onclick = () => {
+    soundEnabled = !soundEnabled;
+    try { localStorage.setItem('thermosim-sound', soundEnabled ? '1' : '0'); } catch {}
+    syncSoundButton();
+    if (soundEnabled) playDrawerChime();
+    notify(soundEnabled ? 'Cash drawer sound on' : 'Cash drawer sound muted');
+  };
+
   let toastTimer;
   function notify(message) {
     clearTimeout(toastTimer);
@@ -674,6 +754,7 @@
         <span class="row">
           <code>#${j.id}</code>
           <span class="protocol">${escapeHtml(j.protocol_label)}</span>
+          ${j.drawer_kicks > 0 || j.kind === 'cash_drawer' ? `<span class="drawer-pill" title="Cash drawer opened">${icon('cash')}Drawer</span>` : ''}
           ${j.fault ? '<span class="fault">Fault</span>' : ''}
           <time class="push">${fmtTime(j.timestamp)}</time>
         </span>
@@ -749,6 +830,9 @@
           return `<div class="band-box${warn}" style="top:${topPct}%;height:${heightPct}%"><span class="band-tag">B${b.index} · ${b.height}px · ${escapeHtml(b.command)}</span></div>`;
         }).join('')}</div>`
       : '';
+    const drawerChip = j.drawer_kicks > 0
+      ? `<span class="drawer-pill" title="Cash drawer kick pulse sent with this receipt">${icon('cash')}Drawer opened${j.drawer_kicks > 1 ? ` (${j.drawer_kicks}×)` : ''}</span>`
+      : '';
     $('stage').innerHTML = `
       <div class="details">
         <code>#${j.id}</code>
@@ -756,6 +840,7 @@
         <span>${escapeHtml(j.transport)}</span>
         <code>${j.width}×${j.height} dots</code>
         <code>${fmtBytes(j.bytes_len)}</code>
+        ${drawerChip}
         ${bandChip}
         ${j.fault ? `<code class="fault">${escapeHtml(j.fault)}</code>` : ''}
       </div>
@@ -798,12 +883,16 @@
     if (activeTab === 'preview') {
       showPreview(j);
     } else if (activeTab === 'commands') {
-      const rows = j.commands.map(c => `
-        <tr>
+      const isDrawerCmd = c => /drawer|pulse|BEL|ESC p|<peripheral/i.test(`${c.code} ${c.description}`);
+      const rows = j.commands.map(c => {
+        const drawer = isDrawerCmd(c);
+        return `
+        <tr${drawer ? ' class="cmd-drawer"' : ''}>
           <td>0x${c.offset.toString(16).padStart(4, '0')}</td>
-          <td>${escapeHtml(c.code)}</td>
+          <td>${drawer ? icon('cash') : ''}${escapeHtml(c.code)}</td>
           <td>${escapeHtml(c.description)}</td>
-        </tr>`).join('');
+        </tr>`;
+      }).join('');
       stage.innerHTML = `
         <table>
           <thead><tr><th>Offset</th><th>Command</th><th>Description</th></tr></thead>
@@ -972,7 +1061,15 @@
   events.onmessage = event => {
     const message = JSON.parse(event.data);
     if (message.type === 'state_changed') applyState(message.state);
-    if (message.type === 'job_added' || message.type === 'jobs_cleared') refreshJobs();
+    if (message.type === 'job_added') {
+      if (message.job && (message.job.drawer_kicks > 0 || message.job.kind === 'cash_drawer')) {
+        playDrawerChime();
+        const k = message.job.drawer_kicks || 1;
+        notify(`Cash drawer opened${k > 1 ? ` (${k}×)` : ''}`);
+      }
+      refreshJobs();
+    }
+    if (message.type === 'jobs_cleared') refreshJobs();
   };
 })();
 </script>
