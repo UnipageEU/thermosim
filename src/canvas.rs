@@ -1,6 +1,7 @@
 //! 1-bit thermal receipt bitmap canvas and PNG encoder.
 
 use crate::font::{draw_box_char, glyph_8x16, is_box_drawing};
+use crate::state::RasterBand;
 use qrcode::{EcLevel, QrCode};
 
 /// Maximum canvas height in dots (~2.5 meters at 203 DPI) to guard against malformed inputs.
@@ -59,6 +60,7 @@ pub struct ThermalCanvas {
     pub cursor_y: usize,
     max_drawn_y: usize,
     ink_count: usize,
+    pub bands: Vec<RasterBand>,
 }
 
 impl ThermalCanvas {
@@ -71,7 +73,46 @@ impl ThermalCanvas {
             cursor_y: TOP_MARGIN,
             max_drawn_y: TOP_MARGIN,
             ink_count: 0,
+            bands: Vec::new(),
         }
+    }
+
+    /// Record a discrete raster band (`GS v 0`, `GS 8 L`, `ESC *`, etc.) for UI visualization.
+    pub fn record_band(
+        &mut self,
+        y: usize,
+        width: usize,
+        height: usize,
+        bytes: usize,
+        command: impl Into<String>,
+    ) {
+        if height == 0 || width == 0 {
+            return;
+        }
+        let index = self.bands.len() + 1;
+        self.bands.push(RasterBand {
+            index,
+            y: y as u32,
+            height: height as u32,
+            width: width.min(self.width) as u32,
+            bytes,
+            command: command.into(),
+        });
+    }
+
+    /// Merge contiguous single-scanline raster rows (such as Star Graphic `'b'`) into bands.
+    pub fn record_scanline_band(&mut self, y: usize, width: usize, bytes: usize, command: &str) {
+        let y_u32 = y as u32;
+        let w_u32 = width.min(self.width) as u32;
+        if let Some(last) = self.bands.last_mut() {
+            if last.command == command && last.y + last.height == y_u32 {
+                last.height += 1;
+                last.width = last.width.max(w_u32);
+                last.bytes += bytes;
+                return;
+            }
+        }
+        self.record_band(y, width, 1, bytes, command);
     }
 
     pub fn ensure_height(&mut self, needed_y: usize) {

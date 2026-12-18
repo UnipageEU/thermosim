@@ -167,6 +167,7 @@ fn commit_tcp_buffer(data: &[u8], transport: &str, state: &Arc<AppState>, forced
             job.drawer_kicks,
             active_fault.clone(),
             job.commands,
+            job.bands,
         );
     }
 }

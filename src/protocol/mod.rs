@@ -9,7 +9,7 @@ pub mod escpos;
 pub mod star;
 pub mod star_webprnt;
 
-use crate::state::{CommandEntry, JobKind, PrinterState, Protocol};
+use crate::state::{CommandEntry, JobKind, PrinterState, Protocol, RasterBand};
 
 /// One rendered receipt/event extracted from an incoming print payload.
 #[derive(Debug, Clone)]
@@ -25,6 +25,7 @@ pub struct RenderedJob {
     pub cut_count: usize,
     pub drawer_kicks: usize,
     pub commands: Vec<CommandEntry>,
+    pub bands: Vec<RasterBand>,
 }
 
 /// Detected TCP wire protocol on the shared `--tcp-port`.

@@ -156,7 +156,35 @@
     background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='3'%3E%3Cpath fill='white' d='M0 3L3 0L6 3Z'/%3E%3C/svg%3E") repeat-x;
   }
   .paper::after { top: 100%; transform: rotate(180deg); }
+  .paper-frame { position: relative; }
   .paper img { display: block; width: 100%; height: auto; }
+  .band-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .band-box {
+    position: absolute; left: 0; right: 0;
+    border-top: 1px dashed rgba(37, 99, 235, .75);
+    background: rgba(37, 99, 235, .04);
+  }
+  .band-box:nth-child(even) {
+    border-top-color: rgba(13, 148, 136, .75);
+    background: rgba(13, 148, 136, .04);
+  }
+  .band-box:last-child { border-bottom: 1px dashed rgba(37, 99, 235, .55); }
+  .band-box.band-warn {
+    border-top-color: rgba(217, 119, 6, .9);
+    background: rgba(217, 119, 6, .08);
+  }
+  .band-tag {
+    position: absolute; top: 3px; right: 4px;
+    font: 600 10px/1.2 var(--mono); padding: 2px 5px; border-radius: 3px;
+    background: rgba(14, 15, 17, .82); color: #edeef0; white-space: nowrap;
+  }
+  .band-box.band-warn .band-tag { background: rgba(180, 83, 9, .92); color: #fff; }
+  .band-toggle {
+    padding: 2px 7px; border-radius: 4px; border: 1px solid var(--edge);
+    background: var(--surface); color: var(--secondary); font: 500 11px/1.4 var(--mono);
+  }
+  .band-toggle[aria-pressed=true] { background: var(--selected); color: var(--ink); border-color: var(--muted); }
+  .band-toggle.warn { color: var(--warning); border-color: var(--warning); }
   .paper.expanded { width: var(--width); max-width: none; image-rendering: pixelated; }
   .paper.double { width: calc(2 * var(--width)); }
   table { width: 100%; min-width: 490px; border-collapse: collapse; text-align: left; font-size: 12px; }
@@ -474,6 +502,12 @@
   let activeTab = 'preview';
   let activeFilter = 'all';
   let zoomMode = 'fit';
+  let showBands = null;
+  try {
+    const savedBands = localStorage.getItem('thermosim-bands');
+    if (savedBands === '1') showBands = true;
+    else if (savedBands === '0') showBands = false;
+  } catch {}
   let searchQuery = '';
 
   function mark(group, value) {
@@ -646,7 +680,7 @@
         <span class="summary" title="${escapeHtml(j.summary)}">${escapeHtml(jobTitle(j))}</span>
         <span class="row mono">
           ${j.has_image ? j.width + '×' + j.height + ' px ·' : ''}
-          ${fmtBytes(j.bytes_len)} · ${j.command_count} cmds
+          ${fmtBytes(j.bytes_len)} · ${j.band_count > 1 ? j.band_count + ' bands' : j.command_count + ' cmds'}
         </span>
       </button>`).join('') || `<div class="empty-list">${jobs.length ? 'No matching jobs' : 'No jobs yet'}</div>`;
     updatePager();
@@ -700,6 +734,21 @@
         </div>`;
       return;
     }
+    const bands = j.bands || [];
+    const bandsVisible = bands.length > 0 && (showBands === null ? bands.length > 1 : showBands);
+    const maxBandH = bands.reduce((m, b) => Math.max(m, b.height), 0);
+    const bandWarn = maxBandH > 2048;
+    const bandChip = bands.length
+      ? `<button class="band-toggle${bandWarn ? ' warn' : ''}" id="toggle-bands" aria-pressed="${bandsVisible}" title="${bandWarn ? 'Band exceeds 2048 rows (risk of thermal firmware buffer overflow)' : 'Toggle raster band boundaries'}">${bands.length} band${bands.length === 1 ? '' : 's'} (max ${maxBandH}px)</button>`
+      : '';
+    const bandOverlay = bandsVisible
+      ? `<div class="band-layer">${bands.map(b => {
+          const topPct = ((b.y / j.height) * 100).toFixed(4);
+          const heightPct = ((b.height / j.height) * 100).toFixed(4);
+          const warn = b.height > 2048 ? ' band-warn' : '';
+          return `<div class="band-box${warn}" style="top:${topPct}%;height:${heightPct}%"><span class="band-tag">B${b.index} · ${b.height}px · ${escapeHtml(b.command)}</span></div>`;
+        }).join('')}</div>`
+      : '';
     $('stage').innerHTML = `
       <div class="details">
         <code>#${j.id}</code>
@@ -707,11 +756,23 @@
         <span>${escapeHtml(j.transport)}</span>
         <code>${j.width}×${j.height} dots</code>
         <code>${fmtBytes(j.bytes_len)}</code>
+        ${bandChip}
         ${j.fault ? `<code class="fault">${escapeHtml(j.fault)}</code>` : ''}
       </div>
       <div class="paper" style="--width:${j.width}px; --ratio:${j.width / j.height}">
-        <img src="${$('png').href}" width="${j.width}" height="${j.height}" alt="Rendered receipt #${j.id}">
+        <div class="paper-frame">
+          <img src="${$('png').href}" width="${j.width}" height="${j.height}" alt="Rendered receipt #${j.id}">
+          ${bandOverlay}
+        </div>
       </div>`;
+    const toggleBtn = $('toggle-bands');
+    if (toggleBtn) {
+      toggleBtn.onclick = () => {
+        showBands = !bandsVisible;
+        try { localStorage.setItem('thermosim-bands', showBands ? '1' : '0'); } catch {}
+        showPreview(j);
+      };
+    }
     updateZoom();
   }
 

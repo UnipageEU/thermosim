@@ -504,3 +504,62 @@ async fn rest_api_sse_save_dir_and_loopback_test_print() {
     assert_eq!(del.status(), 204);
     assert!(srv.state.list_jobs().is_empty());
 }
+
+#[tokio::test]
+async fn tracks_multi_band_raster_boundaries_in_api() {
+    let srv = spawn_test_server(false).await;
+    let client = reqwest::Client::new();
+    let base = format!("http://127.0.0.1:{}", srv.http_port);
+
+    // Send a 3-band GS v 0 receipt (512 + 512 + 244 = 1268 rows)
+    let mut payload = vec![0x1B, b'@', 0x1B, b'a', 1];
+    let x_bytes = 4u16; // 32 px wide
+    for band_rows in [512u16, 512u16, 244u16] {
+        payload.extend_from_slice(&[
+            0x1D,
+            b'v',
+            b'0',
+            0,
+            (x_bytes & 0xFF) as u8,
+            (x_bytes >> 8) as u8,
+            (band_rows & 0xFF) as u8,
+            (band_rows >> 8) as u8,
+        ]);
+        payload.extend(std::iter::repeat_n(0xAAu8, (x_bytes as usize) * (band_rows as usize)));
+    }
+    payload.extend_from_slice(&[0x1D, b'V', b'B', 0x00]);
+
+    let mut stream = TcpStream::connect(("127.0.0.1", srv.tcp_port)).await.unwrap();
+    stream.write_all(&payload).await.unwrap();
+    stream.shutdown().await.unwrap();
+
+    let mut summary = None;
+    for _ in 0..40 {
+        let jobs = srv.state.list_jobs();
+        if let Some(first) = jobs.into_iter().next() {
+            summary = Some(first);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let summary = summary.expect("multi-band job should be recorded");
+    assert_eq!(summary.band_count, 3);
+    assert_eq!(summary.max_band_height, 512);
+
+    let detail: serde_json::Value = client
+        .get(format!("{base}/api/jobs/{}", summary.id))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let bands = detail["bands"].as_array().unwrap();
+    assert_eq!(bands.len(), 3);
+    assert_eq!(bands[0]["height"], 512);
+    assert_eq!(bands[1]["height"], 512);
+    assert_eq!(bands[2]["height"], 244);
+    assert_eq!(bands[1]["y"].as_u64().unwrap(), bands[0]["y"].as_u64().unwrap() + 512);
+    assert_eq!(bands[2]["y"].as_u64().unwrap(), bands[1]["y"].as_u64().unwrap() + 512);
+    assert_eq!(bands[0]["command"], "GS v 0");
+}

@@ -149,6 +149,13 @@ pub fn parse_and_render(xml_bytes: &[u8], paper_width: usize) -> Result<Vec<Rend
                                         let bpr = w.div_ceil(8);
                                         let dst_y = canvas.cursor_y;
                                         canvas.blit_raster(x, dst_y, w, h, bpr, &raw_img, 1, 1);
+                                        canvas.record_band(
+                                            dst_y,
+                                            w,
+                                            h,
+                                            raw_img.len(),
+                                            "WebPRNT <bitimage>",
+                                        );
                                         canvas.advance_y(h);
                                     }
                                     commands.push(CommandEntry {
@@ -239,10 +246,12 @@ pub fn parse_and_render(xml_bytes: &[u8], paper_width: usize) -> Result<Vec<Rend
             cut_count,
             drawer_kicks,
             commands,
+            bands: Vec::new(),
         });
     } else if canvas.has_ink() {
         let ink_pixels = canvas.ink_pixels();
         let (png, width, height) = canvas.to_png();
+        let bands = canvas.bands;
         jobs.push(RenderedJob {
             protocol: Protocol::StarWebPrnt,
             kind: JobKind::Receipt,
@@ -255,6 +264,7 @@ pub fn parse_and_render(xml_bytes: &[u8], paper_width: usize) -> Result<Vec<Rend
             cut_count,
             drawer_kicks,
             commands,
+            bands,
         });
     }
 

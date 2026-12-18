@@ -164,6 +164,7 @@ pub fn parse_and_render(data: &[u8], paper_width: usize) -> Vec<RenderedJob> {
                 code: "BEL (0x07)".into(),
                 description: format!("Star cash drawer pulse ({kicks}×)"),
             }],
+            bands: Vec::new(),
         }];
     }
 
@@ -211,6 +212,7 @@ pub fn parse_and_render(data: &[u8], paper_width: usize) -> Vec<RenderedJob> {
                     let row_data = &data[start..end];
                     let y = canvas.cursor_y;
                     canvas.blit_raster(0, y, count * 8, 1, count, row_data, 1, 1);
+                    canvas.record_scanline_band(y, count * 8, row_data.len(), "Star 'b'");
                     canvas.advance_y(1);
                     raster_rows_count += 1;
                     i = end;
@@ -462,6 +464,7 @@ pub fn parse_and_render(data: &[u8], paper_width: usize) -> Vec<RenderedJob> {
                                     1,
                                     1,
                                 );
+                                canvas.record_band(dst_y, width_px, yr, end - start, "ESC GS S");
                                 canvas.advance_y(yr);
                                 trace(
                                     i,
@@ -677,6 +680,7 @@ pub fn parse_and_render(data: &[u8], paper_width: usize) -> Vec<RenderedJob> {
             cut_count,
             drawer_kicks,
             commands,
+            bands: Vec::new(),
         }];
     }
 
@@ -693,6 +697,7 @@ pub fn parse_and_render(data: &[u8], paper_width: usize) -> Vec<RenderedJob> {
             cut_count,
             drawer_kicks,
             commands,
+            bands: Vec::new(),
         }];
     }
 
@@ -702,6 +707,7 @@ pub fn parse_and_render(data: &[u8], paper_width: usize) -> Vec<RenderedJob> {
 
     let ink_pixels = canvas.ink_pixels();
     let (png, width, height) = canvas.to_png();
+    let bands = canvas.bands;
     vec![RenderedJob {
         protocol,
         kind: JobKind::Receipt,
@@ -714,5 +720,6 @@ pub fn parse_and_render(data: &[u8], paper_width: usize) -> Vec<RenderedJob> {
         cut_count,
         drawer_kicks,
         commands,
+        bands,
     }]
 }

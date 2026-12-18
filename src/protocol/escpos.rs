@@ -143,6 +143,7 @@ impl EscPosVm {
                 cut_count: self.cut_count,
                 drawer_kicks: self.drawer_kicks,
                 commands: self.commands,
+                bands: Vec::new(),
             });
         }
 
@@ -160,11 +161,13 @@ impl EscPosVm {
                 cut_count: self.cut_count,
                 drawer_kicks: self.drawer_kicks,
                 commands: self.commands,
+                bands: Vec::new(),
             });
         }
 
         let ink_pixels = self.canvas.ink_pixels();
         let (png, width, height) = self.canvas.to_png();
+        let bands = self.canvas.bands;
         let summary = format!(
             "Receipt {}×{} ({}{})",
             width,
@@ -189,6 +192,7 @@ impl EscPosVm {
             cut_count: self.cut_count,
             drawer_kicks: self.drawer_kicks,
             commands: self.commands,
+            bands,
         })
     }
 }
@@ -596,6 +600,13 @@ pub fn parse_and_render(
                             scale_x,
                             scale_y,
                         );
+                        vm.canvas.record_band(
+                            dst_y,
+                            cols * scale_x,
+                            dots_tall * scale_y,
+                            end - start,
+                            format!("ESC * m={m}"),
+                        );
                         vm.canvas.advance_y(dots_tall * scale_y);
                         vm.has_printable_activity = true;
                         vm.trace(
@@ -725,6 +736,13 @@ pub fn parse_and_render(
                             &data[start..end],
                             sx,
                             sy,
+                        );
+                        vm.canvas.record_band(
+                            dst_y,
+                            width_px * sx,
+                            y_rows * sy,
+                            end - start,
+                            "GS v 0",
                         );
                         vm.canvas.advance_y(y_rows * sy);
                         vm.has_printable_activity = true;
@@ -898,6 +916,13 @@ fn handle_gs_l(vm: &mut EscPosVm, offset: usize, prefix: &str, payload: &[u8]) {
                     &g.data,
                     g.scale_x,
                     g.scale_y,
+                );
+                vm.canvas.record_band(
+                    dst_y,
+                    g.width_px * g.scale_x,
+                    g.height_px * g.scale_y,
+                    g.data.len(),
+                    format!("{prefix} fn=112"),
                 );
                 vm.canvas.advance_y(g.height_px * g.scale_y);
                 vm.has_printable_activity = true;

@@ -186,6 +186,13 @@ pub fn parse_and_render(xml_bytes: &[u8], paper_width: usize) -> Result<Vec<Rend
                                             1,
                                             1,
                                         );
+                                        canvas.record_band(
+                                            dst_y,
+                                            w,
+                                            h,
+                                            raw_img.len(),
+                                            "ePOS <image>",
+                                        );
                                         canvas.advance_y(h);
                                         commands.push(CommandEntry {
                                             offset: commands.len(),
@@ -279,6 +286,7 @@ pub fn parse_and_render(xml_bytes: &[u8], paper_width: usize) -> Result<Vec<Rend
                     code: "<epos-print>".into(),
                     description: "Empty or status-only ePOS command".into(),
                 }],
+                bands: Vec::new(),
             });
         }
         return Ok(jobs);
@@ -311,10 +319,12 @@ pub fn parse_and_render(xml_bytes: &[u8], paper_width: usize) -> Result<Vec<Rend
             cut_count,
             drawer_kicks,
             commands,
+            bands: Vec::new(),
         });
     } else if canvas.has_ink() {
         let ink_pixels = canvas.ink_pixels();
         let (png, width, height) = canvas.to_png();
+        let bands = canvas.bands;
         jobs.push(RenderedJob {
             protocol: Protocol::EpsonEpos,
             kind: JobKind::Receipt,
@@ -327,6 +337,7 @@ pub fn parse_and_render(xml_bytes: &[u8], paper_width: usize) -> Result<Vec<Rend
             cut_count,
             drawer_kicks,
             commands,
+            bands,
         });
     } else if has_epos_print {
         // Empty `<epos-print/>` probe (commonly used to check printer online/cover/paper status!)
@@ -346,6 +357,7 @@ pub fn parse_and_render(xml_bytes: &[u8], paper_width: usize) -> Result<Vec<Rend
                 code: "<epos-print/>".into(),
                 description: "ePOS status check probe".into(),
             }],
+            bands: Vec::new(),
         });
     }
 

@@ -50,6 +50,16 @@ pub struct CommandEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RasterBand {
+    pub index: usize,
+    pub y: u32,
+    pub height: u32,
+    pub width: u32,
+    pub bytes: usize,
+    pub command: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrinterState {
     pub online: bool,
     pub cover_open: bool,
@@ -240,6 +250,7 @@ pub struct StoredJob {
     pub drawer_kicks: usize,
     pub fault: Option<String>,
     pub commands: Vec<CommandEntry>,
+    pub bands: Vec<RasterBand>,
     pub raw: Vec<u8>,
     pub png: Vec<u8>,
 }
@@ -263,6 +274,8 @@ pub struct JobSummary {
     pub fault: Option<String>,
     pub has_image: bool,
     pub command_count: usize,
+    pub band_count: usize,
+    pub max_band_height: u32,
 }
 
 /// Detailed job payload returned by `GET /api/jobs/:id`.
@@ -271,11 +284,13 @@ pub struct JobDetail {
     #[serde(flatten)]
     pub meta: JobSummary,
     pub commands: Vec<CommandEntry>,
+    pub bands: Vec<RasterBand>,
     pub raw_hex: String,
 }
 
 impl StoredJob {
     pub fn to_summary(&self) -> JobSummary {
+        let max_band_height = self.bands.iter().map(|b| b.height).max().unwrap_or(0);
         JobSummary {
             id: self.id,
             timestamp: self.timestamp,
@@ -293,6 +308,8 @@ impl StoredJob {
             fault: self.fault.clone(),
             has_image: !self.png.is_empty(),
             command_count: self.commands.len(),
+            band_count: self.bands.len(),
+            max_band_height,
         }
     }
 
@@ -306,6 +323,7 @@ impl StoredJob {
         JobDetail {
             meta: self.to_summary(),
             commands: self.commands.clone(),
+            bands: self.bands.clone(),
             raw_hex: hex::encode(preview_slice),
         }
     }
@@ -408,6 +426,7 @@ impl AppState {
         drawer_kicks: usize,
         fault: Option<String>,
         commands: Vec<CommandEntry>,
+        bands: Vec<RasterBand>,
     ) -> JobSummary {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let timestamp = Utc::now();
@@ -428,6 +447,7 @@ impl AppState {
             drawer_kicks,
             fault,
             commands,
+            bands,
             raw,
             png,
         };

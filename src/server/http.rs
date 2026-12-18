@@ -118,6 +118,7 @@ async fn handle_epos_print(State(state): State<Arc<AppState>>, body: Bytes) -> R
                     job.drawer_kicks,
                     fault,
                     job.commands,
+                    job.bands,
                 );
             }
         }
@@ -140,6 +141,7 @@ async fn handle_epos_print(State(state): State<Arc<AppState>>, body: Bytes) -> R
                     code: "ERROR".into(),
                     description: "Failed to parse ePOS XML".into(),
                 }],
+                Vec::new(),
             );
         }
     }
@@ -189,6 +191,7 @@ async fn handle_star_webprnt(State(state): State<Arc<AppState>>, body: Bytes) ->
                     job.drawer_kicks,
                     fault,
                     job.commands,
+                    job.bands,
                 );
             }
         }
@@ -211,6 +214,7 @@ async fn handle_star_webprnt(State(state): State<Arc<AppState>>, body: Bytes) ->
                     code: "ERROR".into(),
                     description: "Failed to parse Star WebPRNT XML".into(),
                 }],
+                Vec::new(),
             );
         }
     }
