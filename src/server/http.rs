@@ -92,7 +92,7 @@ async fn handle_epos_print(State(state): State<Arc<AppState>>, body: Bytes) -> R
     let fault_code = ps.epos_error_code();
     let soap_reply = epos_xml::build_soap_response(&ps);
 
-    match epos_xml::parse_and_render(&body, ps.paper_width) {
+    match epos_xml::parse_and_render_with_limit(&body, ps.paper_width, ps.max_band_rows) {
         Ok(jobs) => {
             for job in jobs {
                 let (kind, summary, fault) = if let Some(code) = fault_code {
@@ -101,6 +101,8 @@ async fn handle_epos_print(State(state): State<Arc<AppState>>, body: Bytes) -> R
                         format!("{} [REJECTED: {code}]", job.summary),
                         Some(code.to_string()),
                     )
+                } else if let Some(ref f) = job.fault {
+                    (job.kind, format!("{} [{f}]", job.summary), Some(f.clone()))
                 } else {
                     (job.kind, job.summary, None)
                 };

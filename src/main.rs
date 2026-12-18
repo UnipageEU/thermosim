@@ -35,6 +35,10 @@ struct Cli {
     #[arg(long, default_value_t = 576)]
     width: usize,
 
+    /// Optional simulated firmware max raster band rows (0 = unlimited; e.g. 512, 2048, 4096)
+    #[arg(long, default_value_t = 0)]
+    max_band_rows: u32,
+
     /// Maximum number of recent print jobs retained in the in-memory ring buffer
     #[arg(long, default_value_t = 100)]
     max_jobs: usize,
@@ -91,6 +95,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             http_port: actual_http_port,
         },
     ));
+    if cli.max_band_rows > 0 {
+        state.update_printer_state(thermosim::state::PrinterStatePatch {
+            online: None,
+            cover_open: None,
+            paper_empty: None,
+            paper_near_end: None,
+            latency_ms: None,
+            paper_width: None,
+            max_band_rows: Some(cli.max_band_rows),
+        });
+    }
 
     print_banner(
         cli.bind,

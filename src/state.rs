@@ -67,6 +67,10 @@ pub struct PrinterState {
     pub paper_near_end: bool,
     pub latency_ms: u64,
     pub paper_width: usize,
+    /// Optional simulated firmware raster-band row cap (0 = unlimited).
+    /// When > 0, any `GS v 0` / `GS 8 L` band taller than this overflows and
+    /// prints raw raster bytes as text garbage, mirroring real thermal firmware.
+    pub max_band_rows: u32,
 }
 
 impl PrinterState {
@@ -78,6 +82,7 @@ impl PrinterState {
             paper_near_end: false,
             latency_ms: 0,
             paper_width,
+            max_band_rows: 0,
         }
     }
 
@@ -231,6 +236,7 @@ pub struct PrinterStatePatch {
     pub paper_near_end: Option<bool>,
     pub latency_ms: Option<u64>,
     pub paper_width: Option<usize>,
+    pub max_band_rows: Option<u32>,
 }
 
 /// Full stored job (including raw bytes and rendered PNG).
@@ -401,6 +407,9 @@ impl AppState {
             }
             if let Some(v) = patch.paper_width {
                 st.paper_width = v.clamp(128, 1280);
+            }
+            if let Some(v) = patch.max_band_rows {
+                st.max_band_rows = v.min(16_384);
             }
             st.clone()
         };

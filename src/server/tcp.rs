@@ -128,9 +128,12 @@ fn commit_tcp_buffer(data: &[u8], transport: &str, state: &Arc<AppState>, forced
         star::parse_and_render(data, ps.paper_width)
     } else {
         match detect_tcp_protocol(data) {
-            DetectedTcpProtocol::EscPos => {
-                escpos::parse_and_render(data, ps.paper_width, Protocol::EscPosTcp)
-            }
+            DetectedTcpProtocol::EscPos => escpos::parse_and_render_with_limit(
+                data,
+                ps.paper_width,
+                Protocol::EscPosTcp,
+                ps.max_band_rows,
+            ),
             DetectedTcpProtocol::StarGraphic
             | DetectedTcpProtocol::StarLine
             | DetectedTcpProtocol::StarDrawerBel
@@ -143,12 +146,13 @@ fn commit_tcp_buffer(data: &[u8], transport: &str, state: &Arc<AppState>, forced
     });
 
     for job in jobs {
+        let merged_fault = active_fault.clone().or(job.fault);
         let kind = if active_fault.is_some() && job.kind == JobKind::Receipt {
             JobKind::FaultRejected
         } else {
             job.kind
         };
-        let summary = if let Some(ref f) = active_fault {
+        let summary = if let Some(ref f) = merged_fault {
             format!("{} [{}]", job.summary, f)
         } else {
             job.summary
@@ -165,7 +169,7 @@ fn commit_tcp_buffer(data: &[u8], transport: &str, state: &Arc<AppState>, forced
             job.ink_pixels,
             job.cut_count,
             job.drawer_kicks,
-            active_fault.clone(),
+            merged_fault,
             job.commands,
             job.bands,
         );

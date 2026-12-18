@@ -563,3 +563,88 @@ async fn tracks_multi_band_raster_boundaries_in_api() {
     assert_eq!(bands[2]["y"].as_u64().unwrap(), bands[1]["y"].as_u64().unwrap() + 512);
     assert_eq!(bands[0]["command"], "GS v 0");
 }
+
+#[tokio::test]
+async fn max_band_rows_reproduces_firmware_garbage_text_overflow() {
+    let srv = spawn_test_server(false).await;
+    let client = reqwest::Client::new();
+    let base = format!("http://127.0.0.1:{}", srv.http_port);
+
+    // Enable 512-row simulated firmware raster buffer cap
+    let st = client
+        .put(format!("{base}/api/state"))
+        .json(&serde_json::json!({ "max_band_rows": 512 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(st.status(), 200);
+    let st_json: serde_json::Value = st.json().await.unwrap();
+    assert_eq!(st_json["max_band_rows"], 512);
+
+    // 1. Send an UN-BANDED 800-row GS v 0 command -> triggers BAND_OVERFLOW & raw garbage text
+    let mut unbanded = vec![0x1B, b'@'];
+    let x_bytes = 8u16;
+    let rows = 800u16;
+    unbanded.extend_from_slice(&[
+        0x1D, b'v', b'0', 0,
+        (x_bytes & 0xFF) as u8, (x_bytes >> 8) as u8,
+        (rows & 0xFF) as u8, (rows >> 8) as u8,
+    ]);
+    // Realistic varied bitmap bytes (printable + high CP437 bytes)
+    for idx in 0..((x_bytes as usize) * (rows as usize)) {
+        unbanded.push(0x21 + ((idx * 37) % 180) as u8);
+    }
+    unbanded.extend_from_slice(&[0x1D, b'V', b'B', 0x00]);
+
+    let mut s1 = TcpStream::connect(("127.0.0.1", srv.tcp_port)).await.unwrap();
+    s1.write_all(&unbanded).await.unwrap();
+    s1.shutdown().await.unwrap();
+
+    let mut overflow_job = None;
+    for _ in 0..40 {
+        let jobs = srv.state.list_jobs();
+        if let Some(first) = jobs.into_iter().next() {
+            overflow_job = Some(first);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let overflow_job = overflow_job.expect("overflow job should be recorded");
+    assert!(
+        overflow_job.fault.as_deref().unwrap_or("").contains("BAND_OVERFLOW"),
+        "expected BAND_OVERFLOW fault, got: {:?}",
+        overflow_job.fault
+    );
+    assert_eq!(overflow_job.band_count, 0, "rejected raster band should not blit cleanly");
+    assert!(overflow_job.ink_pixels > 500, "spilled raw bytes should render as garbage text");
+
+    // 2. Send a properly BANDED 800-row (512 + 288) receipt -> prints cleanly with zero fault
+    let mut banded = vec![0x1B, b'@'];
+    for bh in [512u16, 288u16] {
+        banded.extend_from_slice(&[
+            0x1D, b'v', b'0', 0,
+            (x_bytes & 0xFF) as u8, (x_bytes >> 8) as u8,
+            (bh & 0xFF) as u8, (bh >> 8) as u8,
+        ]);
+        banded.extend(std::iter::repeat_n(0xAAu8, (x_bytes as usize) * (bh as usize)));
+    }
+    banded.extend_from_slice(&[0x1D, b'V', b'B', 0x00]);
+
+    let mut s2 = TcpStream::connect(("127.0.0.1", srv.tcp_port)).await.unwrap();
+    s2.write_all(&banded).await.unwrap();
+    s2.shutdown().await.unwrap();
+
+    let mut clean_job = None;
+    for _ in 0..40 {
+        let jobs = srv.state.list_jobs();
+        if jobs.len() >= 2 {
+            clean_job = Some(jobs[0].clone());
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let clean_job = clean_job.expect("clean banded job should be recorded");
+    assert!(clean_job.fault.is_none(), "properly banded receipt must not overflow");
+    assert_eq!(clean_job.band_count, 2);
+    assert_eq!(clean_job.max_band_height, 512);
+}

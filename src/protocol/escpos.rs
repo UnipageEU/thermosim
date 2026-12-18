@@ -50,10 +50,12 @@ struct EscPosVm {
     status_probes: usize,
     has_printable_activity: bool,
     segment_start: usize,
+    max_band_rows: u32,
+    overflow_fault: Option<String>,
 }
 
 impl EscPosVm {
-    fn new(paper_width: usize, segment_start: usize) -> Self {
+    fn new(paper_width: usize, segment_start: usize, max_band_rows: u32) -> Self {
         Self {
             paper_width,
             canvas: ThermalCanvas::new(paper_width),
@@ -72,7 +74,69 @@ impl EscPosVm {
             status_probes: 0,
             has_printable_activity: false,
             segment_start,
+            max_band_rows,
+            overflow_fault: None,
         }
+    }
+
+    /// Reproduce the real-hardware firmware raster buffer overflow: when a single
+    /// raster band exceeds `max_band_rows`, the firmware rejects the raster header
+    /// and prints the raw image bytes as CP437/CP858 text garbage.
+    fn spill_raster_overflow(
+        &mut self,
+        offset: usize,
+        cmd: &str,
+        width_px: usize,
+        rows: usize,
+        raw_raster: &[u8],
+    ) {
+        self.flush_line_if_nonempty();
+        let msg = format!(
+            "BAND_OVERFLOW ({cmd} {width_px}×{rows}px > max {}px)",
+            self.max_band_rows
+        );
+        self.trace(
+            offset,
+            format!("{cmd} OVERFLOW"),
+            format!(
+                "Raster band {width_px}×{rows} exceeds max_band_rows={} — firmware rejected header and printed raw raster bytes as text",
+                self.max_band_rows
+            ),
+        );
+        if self.overflow_fault.is_none() {
+            self.overflow_fault = Some(msg);
+        }
+        // Cap spilled garbage to 1,600 bytes (~35–60 lines) so the receipt clearly
+        // demonstrates raw-byte garbage without exhausting memory on huge images.
+        let spill = &raw_raster[..raw_raster.len().min(1600)];
+        let max_cols = (self.area_width / self.style.cell_width().max(1)).max(1);
+        let mut col = 0usize;
+        for &b in spill {
+            match b {
+                0x0A => {
+                    self.flush_line();
+                    col = 0;
+                }
+                0x0D | 0x00 => {}
+                0x01..=0x1F => {
+                    if b == 0x09 {
+                        self.line.push(' ', self.style);
+                        col += 1;
+                    }
+                }
+                _ => {
+                    let ch = self.codepage.decode_byte(b);
+                    self.line.push(ch, self.style);
+                    col += 1;
+                    if col >= max_cols {
+                        self.flush_line();
+                        col = 0;
+                    }
+                }
+            }
+        }
+        self.flush_line_if_nonempty();
+        self.has_printable_activity = true;
     }
 
     fn reset_printer_state(&mut self) {
@@ -142,6 +206,7 @@ impl EscPosVm {
                 ink_pixels: 0,
                 cut_count: self.cut_count,
                 drawer_kicks: self.drawer_kicks,
+                fault: self.overflow_fault,
                 commands: self.commands,
                 bands: Vec::new(),
             });
@@ -160,6 +225,7 @@ impl EscPosVm {
                 ink_pixels: 0,
                 cut_count: self.cut_count,
                 drawer_kicks: self.drawer_kicks,
+                fault: self.overflow_fault,
                 commands: self.commands,
                 bands: Vec::new(),
             });
@@ -191,6 +257,7 @@ impl EscPosVm {
             ink_pixels,
             cut_count: self.cut_count,
             drawer_kicks: self.drawer_kicks,
+            fault: self.overflow_fault,
             commands: self.commands,
             bands,
         })
@@ -381,8 +448,18 @@ pub fn parse_and_render(
     paper_width: usize,
     protocol: Protocol,
 ) -> Vec<RenderedJob> {
+    parse_and_render_with_limit(data, paper_width, protocol, 0)
+}
+
+/// Same as `parse_and_render`, with an optional `max_band_rows` firmware buffer-overflow cap.
+pub fn parse_and_render_with_limit(
+    data: &[u8],
+    paper_width: usize,
+    protocol: Protocol,
+    max_band_rows: u32,
+) -> Vec<RenderedJob> {
     let mut jobs = Vec::new();
-    let mut vm = EscPosVm::new(paper_width, 0);
+    let mut vm = EscPosVm::new(paper_width, 0, max_band_rows);
     let mut i = 0usize;
     let len = data.len();
 
@@ -705,7 +782,7 @@ pub fn parse_and_render(
                             if let Some(job) = vm.finalize(&data[seg_start..i], protocol) {
                                 jobs.push(job);
                             }
-                            vm = EscPosVm::new(paper_width, i);
+                            vm = EscPosVm::new(paper_width, i, max_band_rows);
                         }
                     }
                     b'v' if i + 7 < len && data[i + 2] == b'0' => {
@@ -724,36 +801,40 @@ pub fn parse_and_render(
                         let end = start.saturating_add(payload_len).min(len);
                         let width_px = x_bytes * 8;
 
-                        vm.flush_line_if_nonempty();
-                        let dst_x = vm.aligned_x(width_px * sx);
-                        let dst_y = vm.canvas.cursor_y;
-                        vm.canvas.blit_raster(
-                            dst_x,
-                            dst_y,
-                            width_px,
-                            y_rows,
-                            x_bytes,
-                            &data[start..end],
-                            sx,
-                            sy,
-                        );
-                        vm.canvas.record_band(
-                            dst_y,
-                            width_px * sx,
-                            y_rows * sy,
-                            end - start,
-                            "GS v 0",
-                        );
-                        vm.canvas.advance_y(y_rows * sy);
-                        vm.has_printable_activity = true;
-                        vm.trace(
-                            i,
-                            format!("GS v 0 m={m}"),
-                            format!(
-                                "Raster bit image {}×{} ({} bytes, scale {}×{})",
-                                width_px, y_rows, payload_len, sx, sy
-                            ),
-                        );
+                        if vm.max_band_rows > 0 && y_rows > vm.max_band_rows as usize {
+                            vm.spill_raster_overflow(i, "GS v 0", width_px, y_rows, &data[start..end]);
+                        } else {
+                            vm.flush_line_if_nonempty();
+                            let dst_x = vm.aligned_x(width_px * sx);
+                            let dst_y = vm.canvas.cursor_y;
+                            vm.canvas.blit_raster(
+                                dst_x,
+                                dst_y,
+                                width_px,
+                                y_rows,
+                                x_bytes,
+                                &data[start..end],
+                                sx,
+                                sy,
+                            );
+                            vm.canvas.record_band(
+                                dst_y,
+                                width_px * sx,
+                                y_rows * sy,
+                                end - start,
+                                "GS v 0",
+                            );
+                            vm.canvas.advance_y(y_rows * sy);
+                            vm.has_printable_activity = true;
+                            vm.trace(
+                                i,
+                                format!("GS v 0 m={m}"),
+                                format!(
+                                    "Raster bit image {}×{} ({} bytes, scale {}×{})",
+                                    width_px, y_rows, payload_len, sx, sy
+                                ),
+                            );
+                        }
                         i = end;
                     }
                     b'8' if i + 6 < len && data[i + 2] == b'L' => {
@@ -903,34 +984,44 @@ fn handle_gs_l(vm: &mut EscPosVm, offset: usize, prefix: &str, payload: &[u8]) {
         50 => {
             // Print buffered graphic
             if let Some(g) = vm.buffered_graphic.take() {
-                vm.flush_line_if_nonempty();
-                let bytes_per_row = g.width_px.div_ceil(8);
-                let dst_x = vm.aligned_x(g.width_px * g.scale_x);
-                let dst_y = vm.canvas.cursor_y;
-                vm.canvas.blit_raster(
-                    dst_x,
-                    dst_y,
-                    g.width_px,
-                    g.height_px,
-                    bytes_per_row,
-                    &g.data,
-                    g.scale_x,
-                    g.scale_y,
-                );
-                vm.canvas.record_band(
-                    dst_y,
-                    g.width_px * g.scale_x,
-                    g.height_px * g.scale_y,
-                    g.data.len(),
-                    format!("{prefix} fn=112"),
-                );
-                vm.canvas.advance_y(g.height_px * g.scale_y);
-                vm.has_printable_activity = true;
-                vm.trace(
-                    offset,
-                    format!("{prefix} fn=50"),
-                    format!("Print buffered graphic ({}×{})", g.width_px, g.height_px),
-                );
+                if vm.max_band_rows > 0 && g.height_px > vm.max_band_rows as usize {
+                    vm.spill_raster_overflow(
+                        offset,
+                        &format!("{prefix} fn=112"),
+                        g.width_px,
+                        g.height_px,
+                        &g.data,
+                    );
+                } else {
+                    vm.flush_line_if_nonempty();
+                    let bytes_per_row = g.width_px.div_ceil(8);
+                    let dst_x = vm.aligned_x(g.width_px * g.scale_x);
+                    let dst_y = vm.canvas.cursor_y;
+                    vm.canvas.blit_raster(
+                        dst_x,
+                        dst_y,
+                        g.width_px,
+                        g.height_px,
+                        bytes_per_row,
+                        &g.data,
+                        g.scale_x,
+                        g.scale_y,
+                    );
+                    vm.canvas.record_band(
+                        dst_y,
+                        g.width_px * g.scale_x,
+                        g.height_px * g.scale_y,
+                        g.data.len(),
+                        format!("{prefix} fn=112"),
+                    );
+                    vm.canvas.advance_y(g.height_px * g.scale_y);
+                    vm.has_printable_activity = true;
+                    vm.trace(
+                        offset,
+                        format!("{prefix} fn=50"),
+                        format!("Print buffered graphic ({}×{})", g.width_px, g.height_px),
+                    );
+                }
             } else {
                 vm.trace(offset, format!("{prefix} fn=50"), "Print buffered graphic (empty)");
             }

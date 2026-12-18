@@ -24,6 +24,15 @@ pub fn build_soap_response(state: &PrinterState) -> String {
 
 /// Parse an Epson ePOS-Print XML/SOAP request body and render into `RenderedJob`(s).
 pub fn parse_and_render(xml_bytes: &[u8], paper_width: usize) -> Result<Vec<RenderedJob>, String> {
+    parse_and_render_with_limit(xml_bytes, paper_width, 0)
+}
+
+/// Same as `parse_and_render`, forwarding an optional `max_band_rows` firmware buffer cap.
+pub fn parse_and_render_with_limit(
+    xml_bytes: &[u8],
+    paper_width: usize,
+    max_band_rows: u32,
+) -> Result<Vec<RenderedJob>, String> {
     let xml = String::from_utf8_lossy(xml_bytes);
     let mut reader = Reader::from_str(&xml);
     reader.config_mut().trim_text(false);
@@ -267,7 +276,12 @@ pub fn parse_and_render(xml_bytes: &[u8], paper_width: usize) -> Result<Vec<Rend
 
     // Pure `<command>HEX</command>` envelope (raw ESC/POS pass-through over ePOS SOAP).
     if !hex_commands.is_empty() && !has_native_tags {
-        let mut jobs = escpos::parse_and_render(&hex_commands, paper_width, Protocol::EpsonEpos);
+        let mut jobs = escpos::parse_and_render_with_limit(
+            &hex_commands,
+            paper_width,
+            Protocol::EpsonEpos,
+            max_band_rows,
+        );
         // Preserve raw XML or decoded bytes? Storing decoded ESC/POS bytes makes raw hex super useful!
         if jobs.is_empty() {
             jobs.push(RenderedJob {
@@ -281,6 +295,7 @@ pub fn parse_and_render(xml_bytes: &[u8], paper_width: usize) -> Result<Vec<Rend
                 ink_pixels: 0,
                 cut_count: 0,
                 drawer_kicks: 0,
+                fault: None,
                 commands: vec![CommandEntry {
                     offset: 0,
                     code: "<epos-print>".into(),
@@ -299,10 +314,11 @@ pub fn parse_and_render(xml_bytes: &[u8], paper_width: usize) -> Result<Vec<Rend
 
     let mut jobs = Vec::new();
     if !hex_commands.is_empty() {
-        jobs.extend(escpos::parse_and_render(
+        jobs.extend(escpos::parse_and_render_with_limit(
             &hex_commands,
             paper_width,
             Protocol::EpsonEpos,
+            max_band_rows,
         ));
     }
 
@@ -318,6 +334,7 @@ pub fn parse_and_render(xml_bytes: &[u8], paper_width: usize) -> Result<Vec<Rend
             ink_pixels: 0,
             cut_count,
             drawer_kicks,
+            fault: None,
             commands,
             bands: Vec::new(),
         });
@@ -336,6 +353,7 @@ pub fn parse_and_render(xml_bytes: &[u8], paper_width: usize) -> Result<Vec<Rend
             ink_pixels,
             cut_count,
             drawer_kicks,
+            fault: None,
             commands,
             bands,
         });
@@ -352,6 +370,7 @@ pub fn parse_and_render(xml_bytes: &[u8], paper_width: usize) -> Result<Vec<Rend
             ink_pixels: 0,
             cut_count: 0,
             drawer_kicks: 0,
+            fault: None,
             commands: vec![CommandEntry {
                 offset: 0,
                 code: "<epos-print/>".into(),

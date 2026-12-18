@@ -464,6 +464,15 @@
             <button data-width="384" title="384 dots, 32 characters per line">58 mm</button>
           </div>
         </div>
+        <div class="row width" style="margin-top:10px;flex-wrap:wrap;gap:6px">
+          <span title="Simulate thermal firmware raster buffer limit — oversized bands spill raw bytes as text garbage">Max band<code style="display:block;font-size:10.5px;color:var(--muted)">Overflow → text garbage</code></span>
+          <div class="push segment" id="maxband" role="group" aria-label="Max raster band rows">
+            <button data-maxband="0" title="Unlimited raster band height">Off</button>
+            <button data-maxband="512" title="Strict 512-row band cap">512</button>
+            <button data-maxband="2048" title="2048-row band cap">2048</button>
+            <button data-maxband="4096" title="TM-m30 style ~4096-row band cap">4096</button>
+          </div>
+        </div>
       </section>
       <section>
         <h2 class="row"><svg class="icon" aria-hidden="true"><use href="#printer"/></svg>Quick test</h2>
@@ -958,6 +967,7 @@
     $('latency').value = state.latency_ms;
     $('delay').value = state.latency_ms + ' ms';
     mark('width', state.paper_width);
+    mark('maxband', state.max_band_rows || 0);
     const [status, color] =
       !state.online ? ['Offline', 'fault'] :
       state.cover_open ? ['Cover open', 'fault'] :
@@ -980,6 +990,7 @@
   $('latency').oninput = event => $('delay').value = event.target.value + ' ms';
   $('latency').onchange = event => patchState({ latency_ms: Number(event.target.value) });
   all('[data-width]').forEach(button => button.onclick = () => patchState({ paper_width: Number(button.dataset.width) }));
+  all('[data-maxband]').forEach(button => button.onclick = () => patchState({ max_band_rows: Number(button.dataset.maxband) }));
 
   async function triggerTest(kind) {
     try {

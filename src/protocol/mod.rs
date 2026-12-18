@@ -24,6 +24,7 @@ pub struct RenderedJob {
     pub ink_pixels: usize,
     pub cut_count: usize,
     pub drawer_kicks: usize,
+    pub fault: Option<String>,
     pub commands: Vec<CommandEntry>,
     pub bands: Vec<RasterBand>,
 }

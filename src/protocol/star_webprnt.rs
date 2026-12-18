@@ -245,6 +245,7 @@ pub fn parse_and_render(xml_bytes: &[u8], paper_width: usize) -> Result<Vec<Rend
             ink_pixels: 0,
             cut_count,
             drawer_kicks,
+            fault: None,
             commands,
             bands: Vec::new(),
         });
@@ -263,6 +264,7 @@ pub fn parse_and_render(xml_bytes: &[u8], paper_width: usize) -> Result<Vec<Rend
             ink_pixels,
             cut_count,
             drawer_kicks,
+            fault: None,
             commands,
             bands,
         });

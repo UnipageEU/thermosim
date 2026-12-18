@@ -159,6 +159,7 @@ pub fn parse_and_render(data: &[u8], paper_width: usize) -> Vec<RenderedJob> {
             ink_pixels: 0,
             cut_count: 0,
             drawer_kicks: kicks,
+            fault: None,
             commands: vec![CommandEntry {
                 offset: 0,
                 code: "BEL (0x07)".into(),
@@ -679,6 +680,7 @@ pub fn parse_and_render(data: &[u8], paper_width: usize) -> Vec<RenderedJob> {
             ink_pixels: 0,
             cut_count,
             drawer_kicks,
+            fault: None,
             commands,
             bands: Vec::new(),
         }];
@@ -696,6 +698,7 @@ pub fn parse_and_render(data: &[u8], paper_width: usize) -> Vec<RenderedJob> {
             ink_pixels: 0,
             cut_count,
             drawer_kicks,
+            fault: None,
             commands,
             bands: Vec::new(),
         }];
@@ -719,6 +722,7 @@ pub fn parse_and_render(data: &[u8], paper_width: usize) -> Vec<RenderedJob> {
         ink_pixels,
         cut_count,
         drawer_kicks,
+        fault: None,
         commands,
         bands,
     }]
